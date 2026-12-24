@@ -39,6 +39,14 @@ export type AnalyticsAnomalyItem = NameCountItem & {
 
 export type CrossTabRow = Record<string, number | string>;
 
+/** Actual sparse classification × group cell returned by the KPI service. */
+export type ClassificationCrossTabRow = {
+  classificationId: string | null;
+  classification: string;
+  group: string;
+  count: number;
+};
+
 export interface DashboardData {
   volume: {
     total: number; open: number; inProgress: number; closed: number;
@@ -67,8 +75,8 @@ export interface AnalyticsData {
     classifications: string[];
     regions: string[];
     departments: string[];
-    classificationByRegion: CrossTabRow[];
-    classificationByDepartment: CrossTabRow[];
+    classificationByRegion: ClassificationCrossTabRow[];
+    classificationByDepartment: ClassificationCrossTabRow[];
   };
   channelEffectiveness: {
     channel: string; total: number; closed: number;
@@ -173,7 +181,7 @@ function isAnomalyArray(value: unknown): value is AnalyticsAnomalyItem[] {
   return Array.isArray(value) && value.every(isAnalyticsAnomalyItem);
 }
 
-/** A cross-tab / regional-priority row: dynamic column keys, each a number or a label string. */
+/** Regional-priority row: dynamic column keys, each a number or a label string. */
 function isCrossTabRow(value: unknown): value is CrossTabRow {
   return isRecord(value) && Object.values(value).every((cell) => typeof cell === "number" || typeof cell === "string");
 }
@@ -266,14 +274,30 @@ function isChannelEffectivenessArray(value: unknown): value is AnalyticsData["ch
   return Array.isArray(value) && value.every(isChannelEffectivenessItem);
 }
 
+function isClassificationCrossTabRow(value: unknown): value is ClassificationCrossTabRow {
+  return (
+    isRecord(value)
+    && (value.classificationId === null || isString(value.classificationId))
+    && isString(value.classification)
+    && isString(value.group)
+    && typeof value.count === "number"
+    && Number.isSafeInteger(value.count)
+    && value.count >= 0
+  );
+}
+
+function isClassificationCrossTabRowArray(value: unknown): value is ClassificationCrossTabRow[] {
+  return Array.isArray(value) && value.every(isClassificationCrossTabRow);
+}
+
 function isCrossTabs(value: unknown): value is AnalyticsData["crossTabs"] {
   return (
     isRecord(value)
     && isStringArray(value.classifications)
     && isStringArray(value.regions)
     && isStringArray(value.departments)
-    && isCrossTabRowArray(value.classificationByRegion)
-    && isCrossTabRowArray(value.classificationByDepartment)
+    && isClassificationCrossTabRowArray(value.classificationByRegion)
+    && isClassificationCrossTabRowArray(value.classificationByDepartment)
   );
 }
 
