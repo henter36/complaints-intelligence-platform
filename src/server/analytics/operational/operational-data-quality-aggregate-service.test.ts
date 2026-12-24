@@ -420,40 +420,44 @@ describe("getOperationalAnalytics — data quality parity (Issue #63 phase 4)", 
 });
 
 describe("getOperationalAnalytics — data quality query count (actual SQL events)", () => {
-  async function countRealQueries(params: URLSearchParams): Promise<number> {
+  async function countRealQueries(params: URLSearchParams) {
+    // Serialize the measured queries through a single SQLite connection.
+    // Parallel connection setup and event emission must not vary by runner load.
     const measuredClient = new PrismaClient({
-      datasources: { db: { url: `file:${join(tempDir!, "test.db")}` } },
+      datasources: { db: { url: `file:${join(tempDir!, "test.db")}?connection_limit=1` } },
       log: [{ emit: "event", level: "query" }],
     });
-    // Establish the engine connection before subscribing. Otherwise the first
-    // measured client in a fresh process may emit one initialization query
-    // that later clients do not, which makes the count depend on test order.
     await measuredClient.$connect();
-    let queryCount = 0;
-    (measuredClient as unknown as { $on: (event: "query", cb: () => void) => void }).$on("query", () => {
-      queryCount += 1;
-    });
+    const queries: string[] = [];
+    measuredClient.$on("query", event => queries.push(event.query));
     const previousClient = dbHolder.client;
     dbHolder.client = measuredClient;
+    let total: number;
     try {
-      await getOperationalAnalytics(params, { now: NOW });
-      return queryCount;
+      total = (await getOperationalAnalytics(params, { now: NOW })).totalInScope;
     } finally {
       dbHolder.client = previousClient;
+      // Read the event count AFTER disconnect, not from the return expression
+      // before finally: the last query event can arrive during engine shutdown.
       await measuredClient.$disconnect();
     }
+    return { count: queries.length, total };
   }
 
-  it("issues the same number of real SQL queries at a 10-row scope and a 1000-row scope", async () => {
-    // "10 rows": the DEPT scope, which has more than 10 rows already seeded
-    // (used purely to get a stable non-trivial small scope without seeding
-    // a second dataset) — the actual row count doesn't matter for this
-    // assertion, only that the two scopes differ in size and the query
-    // count stays identical between them.
-    const smallScopeCount = await countRealQueries(deptParams());
-    const largeScopeCount = await countRealQueries(new URLSearchParams());
-    expect(smallScopeCount).toBeGreaterThan(0);
-    expect(largeScopeCount).toBe(smallScopeCount);
+  it("issues exactly 24 real SQL queries for 10 rows and 1000 rows with equivalent classification coverage", async () => {
+    const client = dbHolder.client!;
+    const classification = await client.classification.findFirstOrThrow();
+    const smallDepartment = "قسم قياس صغير";
+    const largeDepartment = "قسم قياس كبير";
+    await client.complaint.createMany({ data: Array.from({ length: 1010 }, (_, index) => ({
+      ...NEUTRAL, externalId: "dq-volume-" + index, subject: "شكوى اختبار اصطناعية",
+      department: index < 10 ? smallDepartment : largeDepartment,
+      classificationId: classification.id, receivedAt: NOW,
+    })) });
+    const small = await countRealQueries(deptParams({ department: smallDepartment }));
+    const large = await countRealQueries(deptParams({ department: largeDepartment }));
+    expect(small).toEqual({ total: 10, count: 24 });
+    expect(large).toEqual({ total: 1000, count: 24 });
   });
 });
 
