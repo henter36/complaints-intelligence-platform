@@ -716,6 +716,21 @@ describe("V2 follow-up evidence cells", () => {
     expect(rendered.join(" ")).toContain(preparePdfText("التكرار عبر فترات القياس:"));
     expect(countPageObjects(result.buffer)).toBe(4);
   });
+  it("does not duplicate identical facility totals and explains analytical exclusions", async () => {
+    const source = makeV2Brief().facilitiesNeedingFollowUp![0];
+    const { rendered, result } = await captureRenderedPdfText(makeV2Report({
+      briefData: makeV2Brief({ facilitiesNeedingFollowUp: [{
+        ...source,
+        repeatTopic: { label: "الاتصال", complainants: 8, complaints: 21 },
+      }] }),
+    }));
+    expect(rendered).toContain(preparePdfText("يمثل كامل تكرار السجن"));
+    expect(rendered.filter((line) => line === preparePdfText("الأشخاص: 8"))).toHaveLength(1);
+    expect(rendered.join(" ")).toContain(preparePdfText("المكررات"));
+    expect(rendered.join(" ")).toContain(preparePdfText("التقنية"));
+    expect(countPageObjects(result.buffer)).toBe(4);
+  });
+
   it("prints the exact six-period repeat window without the extra comparison baseline", async () => {
     const periods = Array.from({ length: 7 }, (_, i) => ({
       from: `2026-0${i + 1}-01`, to: `2026-0${i + 1}-28`,

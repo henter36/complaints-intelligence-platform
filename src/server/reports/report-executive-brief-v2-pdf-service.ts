@@ -1278,7 +1278,7 @@ function followUpScopeNote(brief: ExecutiveBriefV2Data): string {
   const repeatWindow = first && last
     ? ` (${formatReportNumber(periods.length)} فترات من ${first.from} إلى ${last.to})`
     : " عبر فترات القياس";
-  return `التكرار${repeatWindow}: شكاوى الشخص نفسه في التصنيف نفسه (أو الموضوع غير المصنف) عبر فترتين فأكثر، وتشمل جميع شكاواه المطابقة؛ يُعرض الأعلى بعدد الشكاوى ثم إجمالي السجن. الانتشار: تصنيف واحد في الفترة الحالية، الأعلى بعدد الشكاوى بين ${formatReportNumber(PATTERN_ANALYSIS_CONFIG.massComplaintMinDistinctComplainants)} أشخاص مختلفين فأكثر. الأعداد تخص التصنيف المبين ما لم يُذكر الإجمالي.`;
+  return `التكرار${repeatWindow}: كل شكاوى الشخص نفسه في التصنيف أو الموضوع نفسه عبر فترتين فأكثر؛ الأعلى بالشكاوى ثم إجمالي السجن. الانتشار: الأعلى بالشكاوى في الفترة الحالية بين ${formatReportNumber(PATTERN_ANALYSIS_CONFIG.massComplaintMinDistinctComplainants)} أشخاص مختلفين فأكثر. تُستبعد المكررات التقنية من الجدول، والسجلات بلا معرّف من المؤشرين. الشرطة: لا إشارة مؤهلة.`;
 }
 
 function formatEvidenceCounts(people: number | null, complaints: number | null): string {
@@ -1292,9 +1292,13 @@ function formatRepeatEvidence(row: FacilityFollowUpRow): string {
   const totals = formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints);
   if (!row.repeatTopic) return totals === "—" ? totals : `إجمالي السجن فقط\n${totals}`;
   const topic = row.repeatTopic;
+  const topicCounts = formatEvidenceCounts(topic.complainants, topic.complaints);
+  if (topic.complainants === row.repeatComplainants && topic.complaints === row.repeatComplaints) {
+    return [topic.label, topicCounts, "يمثل كامل تكرار السجن"].join("\n");
+  }
   return [
     topic.label,
-    formatEvidenceCounts(topic.complainants, topic.complaints),
+    topicCounts,
     "إجمالي السجن:",
     formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints),
   ].join("\n");

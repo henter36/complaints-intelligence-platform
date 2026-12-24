@@ -172,10 +172,13 @@ describe("PRINT_EXECUTIVE_BRIEF_V2 synthetic SQLite end-to-end", () => {
     const brief = briefData(scoped);
     const row = brief.facilitiesNeedingFollowUp?.find((item) => item.facility === facility);
     expect(row).toMatchObject({
-      repeatComplainants: 2, repeatComplaints: 10,
+      totalComplaints: 8, repeatComplainants: 2, repeatComplaints: 10,
       repeatTopic: { label: names[0], complainants: 2, complaints: 8 },
       spreadTopicLabel: names[2], spreadComplainants: 5, spreadComplaints: 7,
     });
+    // The raw inflow includes the flagged technical duplicate; the pattern
+    // table excludes it, but includes the unidentified complaint in its total.
+    expect(scoped.comparisonData?.currentTotal).toBe(9);
     expect(brief.patternAnalysis?.periods.slice(1)).toHaveLength(6);
     const rendered = await renderExecutiveBriefV2Pdf(scoped);
     expect(rendered.buffer.toString("binary").match(/\/Type\s*\/Page\s*\/Parent/g) ?? []).toHaveLength(4);
