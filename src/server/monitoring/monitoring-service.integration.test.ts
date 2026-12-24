@@ -12,6 +12,8 @@ import {
   createMonitoringCase, getMonitoringDetail, listMonitoringCases, updateMonitoringCase, getMonitoringOptions,
 } from "./monitoring-service";
 import { renderMonitoringPdf } from "./monitoring-pdf";
+import { loadLeadershipDashboard } from "./leadership-dashboard-service";
+import { renderLeadershipDashboardPdf } from "./leadership-dashboard-pdf";
 
 const holder = vi.hoisted(() => ({ client: null as PrismaClient | null }));
 vi.mock("@/lib/db", () => ({
@@ -129,4 +131,62 @@ describe("monitoring, migrated SQLite", () => {
       await db.facility.update({ where: { id: facilityId }, data: { status: FacilityStatus.ACTIVE, closedAt: null } });
     }
   });
+  it("matches standalone measures for overlapping scopes, differing periods and coverage, archive and region filters", async () => {
+    const db = holder.client!;
+    const other = await db.facility.create({ data: { name: "سجن اختبار ثان", normalizedName: normalizeFacilityName("سجن اختبار ثان")!, region: "مكة" } });
+    const first = await createMonitoringCase({ ...input(), title: "انخفاض مستمر", coverageThrough: "2024-06-22" }, "tester");
+    const second = await createMonitoringCase({ ...input(), title: "عودة للارتفاع" }, "tester");
+    const pending = await createMonitoringCase({ ...input(), facilityId: other.id, title: "بلا تدخل", interventionDate: null, intervention: null }, "tester");
+    const fortnight = await createMonitoringCase({ ...input(), title: "قياس أربعة عشر يوماً", periodDays: 14, coverageFrom: "2024-04-20" }, "tester");
+    const archived = await createMonitoringCase({ ...input(), title: "مؤرشفة" }, "tester");
+    await db.monitoringCase.update({ where: { id: archived.id }, data: { archivedAt: NOW } });
+    const data = await loadLeadershipDashboard(new URLSearchParams(), NOW);
+    for (const current of data.cases) {
+      const single = await getMonitoringDetail(current.id, NOW);
+      expect(current).toMatchObject({
+        status: single.impact.status, baselineAverage: single.impact.baselineAverage, latestCount: single.impact.latestCount,
+        changePercent: single.impact.changePercent, completedAfter: single.impact.completedAfter,
+      });
+    }
+    expect(data.cases.find(r => r.id === first.id)?.status).toBe("SUSTAINED_DECLINE");
+    expect(data.cases.find(r => r.id === second.id)?.status).toBe("RELAPSE");
+    expect(data.cases.find(r => r.id === pending.id)?.status).toBe("AWAITING_INTERVENTION");
+    expect(data.cases.map(r => r.id)).not.toContain(archived.id);
+    const scoped = await loadLeadershipDashboard(new URLSearchParams({ region: "منطقة مكة المكرمة" }), NOW);
+    expect(scoped.cases.map(r => r.id)).toEqual([pending.id]);
+    const selected = await loadLeadershipDashboard(new URLSearchParams({ facilityId, periodDays: "14" }), NOW);
+    expect(selected.cases.map(r => r.id)).toEqual([fortnight.id]);
+    const archive = await loadLeadershipDashboard(new URLSearchParams({ archived: "true" }), NOW);
+    expect(archive.cases.map(r => r.id)).toContain(archived.id);
+    expect(data.regions.reduce((sum, group) => sum + group.total, 0)).toBe(data.totals.total);
+    expect(data.facilities.reduce((sum, group) => sum + group.total, 0)).toBe(data.totals.total);
+    const pdf = await renderLeadershipDashboardPdf(data);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(4000);
+    if (process.env.LEADERSHIP_PDF_REVIEW_PATH) writeFileSync(process.env.LEADERSHIP_PDF_REVIEW_PATH, pdf);
+  });
+
+  it("uses the same grouped data for a realistic 10k-complaint scope and many overlapping cases", async () => {
+    const db = holder.client!;
+    const testCase = await createMonitoringCase({ ...input(), title: "قياس حجم كبير", coverageThrough: "2024-06-22" }, "tester");
+    await db.complaint.createMany({ data: Array.from({ length: 10_000 }, (_, i) => ({
+      subject: "اختبار حجم", externalId: "benchmark-monitor-" + i, facility, facilityNormalizedName: normalizeFacilityName(facility),
+      classificationId, complaintDate: i % 2 ? new Date("2024-05-11T23:59:59Z") : null, receivedAt: new Date("2024-05-11T23:59:59Z"),
+    })) });
+    const stored = await db.monitoringCase.findUniqueOrThrow({ where: { id: testCase.id } });
+    const { id: _id, createdAt: _created, updatedAt: _updated, ...fields } = stored;
+    await db.monitoringCase.createMany({ data: Array.from({ length: 80 }, (_, i) => ({ ...fields, title: "متابعة مكررة " + i })) });
+    const start = performance.now();
+    const dashboard = await loadLeadershipDashboard(new URLSearchParams({ facilityId, periodDays: "7" }), NOW);
+    expect(dashboard.cases.length).toBeGreaterThanOrEqual(81);
+    const row = dashboard.cases.find(r => r.id === testCase.id);
+    const individual = await getMonitoringDetail(testCase.id, NOW);
+    expect(row?.baselineAverage).toBe(individual.impact.baselineAverage);
+    expect(row?.changePercent).toBe(individual.impact.changePercent);
+    expect(performance.now() - start).toBeLessThan(15_000);
+    const huge = await db.monitoringCase.createMany({ data: Array.from({ length: 1001 }, (_, i) => ({ ...fields, title: "اختبار حد النطاق " + i })) });
+    expect(huge.count).toBe(1001);
+    await expect(loadLeadershipDashboard(new URLSearchParams({ facilityId, periodDays: "7" }), NOW)).rejects.toMatchObject({ code: "SCOPE_TOO_LARGE", status: 422 });
+  }, 30_000);
+
 });
