@@ -363,6 +363,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filtersError, setFiltersError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("analysisTab") === "early-warning" ? "early-warning" : "trends");
+  const isEarlyWarning = activeTab === "early-warning";
   const filterRequestRef = useRef(0);
   const dataRequestRef = useRef(0);
 
@@ -374,10 +375,11 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     setActiveTab(tab);
   }
 
-  // Load filter options once. A failure here must never crash the page and
+  // Load general filter options when visiting a general analytics tab. A failure here must never crash the page and
   // must never mask the primary dashboard/analytics error — regions and
   // departments simply fall back to empty, safe arrays.
   useEffect(() => {
+    if (isEarlyWarning) return;
     const controller = new AbortController();
     const requestId = filterRequestRef.current + 1;
     filterRequestRef.current = requestId;
@@ -411,7 +413,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [isEarlyWarning]);
 
   const buildQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -477,6 +479,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   }, [buildQuery]);
 
   useEffect(() => {
+    if (isEarlyWarning) return;
     const controller = new AbortController();
     void Promise.resolve().then(() => {
       if (!controller.signal.aborted) {
@@ -486,7 +489,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     return () => {
       controller.abort();
     };
-  }, [loadData]);
+  }, [loadData, isEarlyWarning]);
 
   const applyPreset = (presetId: string) => {
     const preset = PERIOD_PRESETS.find(p => p.id === presetId);
@@ -519,7 +522,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
         title="التحليلات"
         description="تحليل متعدد الأبعاد للشكاوى مع كشف الأنماط والمقارنات الزمنية"
         icon={<BarChart3 className="h-6 w-6" />}
-        actions={
+        actions={!isEarlyWarning &&
           <Button variant="outline" size="sm" onClick={() => void loadData()} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             تحديث
@@ -531,7 +534,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
       {/* Kept above the content rather than replacing it: if a previous
           successful load already populated dashboard/analytics, that data
           stays visible while this alert reports the latest failed refresh. */}
-      {loadError !== null && (
+      {!isEarlyWarning && loadError !== null && (
         <Card className="border-destructive/50 bg-destructive/5" role="alert">
           <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
             <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
@@ -552,13 +555,14 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
         </Card>
       )}
 
-      {filtersError !== null && (
+      {!isEarlyWarning && filtersError !== null && (
         <output className="block text-xs text-muted-foreground">
           {filtersError}
         </output>
       )}
 
-      {/* ---------- Filter Bar ---------- */}
+      {/* ---------- General analytics scope (the warning tab owns its own scope) ---------- */}
+      {!isEarlyWarning && <>
       <Card className="border-border/60">
         <CardContent className="p-4">
           <div className="flex flex-col gap-4">
@@ -652,6 +656,8 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
           ))
         )}
       </div>
+
+      </>}
 
       {/* ---------- Tabs ---------- */}
       <Tabs value={activeTab} onValueChange={changeTab} className="w-full">

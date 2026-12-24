@@ -10,16 +10,14 @@ const LINE_HEIGHT = 17;
 const PADDING = 5;
 const FONT_DIR = path.join(process.cwd(), "src/server/reports/assets/fonts");
 export type LandscapeDoc = PDFKit.PDFDocument;
-type Doc = LandscapeDoc;
 export type LandscapeColumn = { label: string; weight: number };
-type Column = LandscapeColumn;
-const bottom = (doc: Doc) => doc.page.height - MARGIN - 18;
-const availableWidth = (doc: Doc) => doc.page.width - 2 * MARGIN;
+const bottom = (doc: LandscapeDoc) => doc.page.height - MARGIN - 18;
+const availableWidth = (doc: LandscapeDoc) => doc.page.width - 2 * MARGIN;
 
-function textLine(doc: Doc, visual: string, x: number, y: number, width: number) {
+function textLine(doc: LandscapeDoc, visual: string, x: number, y: number, width: number) {
   doc.text(visual, x + Math.max(0, width - doc.widthOfString(visual)), y, { lineBreak: false });
 }
-export function paragraph(doc: Doc, text: string, bold = false) {
+export function paragraph(doc: LandscapeDoc, text: string, bold = false) {
   doc.font(bold ? "Bold" : "Body").fontSize(bold ? 15 : 11).fillColor(bold ? INK : MUTED);
   const width = availableWidth(doc);
   const lines = preparePdfTextLayout(doc, text, { width, splitOversizedTokens: true }).lines;
@@ -35,7 +33,7 @@ export function paragraph(doc: Doc, text: string, bold = false) {
 /** Draw wrapped cells with explicit row height, including rows taller than one page. */
 export class ReportTable {
   private readonly widths: number[];
-  constructor(private readonly doc: Doc, private readonly columns: Column[], private readonly title: string) {
+  constructor(private readonly doc: LandscapeDoc, private readonly columns: LandscapeColumn[], private readonly title: string) {
     const total = columns.reduce((sum, col) => sum + col.weight, 0);
     this.widths = columns.map(col => availableWidth(doc) * col.weight / total);
   }
@@ -99,7 +97,7 @@ export class ReportTable {
   }
 }
 
-function pageNumbers(doc: Doc) {
+function pageNumbers(doc: LandscapeDoc) {
   const pages = doc.bufferedPageRange();
   for (let i = pages.start; i < pages.start + pages.count; i++) {
     doc.switchToPage(i);

@@ -47,7 +47,7 @@ export function renderEarlyWarningPdf(data: EarlyWarningSnapshot): Promise<Buffe
     paragraph(doc, `النطاق: ${data.scope.region || "جميع المناطق"} / ${facility ?? (data.scope.facilityId || "جميع السجون")} — مدة الفترة: ${data.scope.days} يوماً — تاريخ الاحتساب: ${data.asOf.slice(0, 10)} (UTC)`);
     paragraph(doc, `الإنذارات: ${data.alerts.length} — السجون ذات الإشارات: ${data.affectedSites} — تصنيفات منتشرة: ${data.spread.length} — مواقع لم تدخل التقييم: ${data.totalSites - data.assessedSites}`, true);
     paragraph(doc, `رُصد نشاط في الفترات الست لدى ${data.assessedSites} من ${data.totalSites} موقعاً مسجلاً. وجود سجلات لا يثبت اكتمال التوريد. التكرار التقني مستبعد، ولا يعد التنبيه إثباتاً للخلل أو توقعاً مؤكداً.`);
-    const ranges = data.periods.map((period, i) => (i + 1) + ": " + period.from + " – " + period.to);
+    const ranges = data.periods.map((period, i) => (i + 1) + ": من " + period.from + " إلى " + period.to);
     paragraph(doc, "الفترات من الأقدم إلى الأحدث: " + ranges.join(" | "));
     alertTable(doc, data);
     spreadTable(doc, data);

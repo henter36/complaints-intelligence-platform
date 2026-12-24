@@ -72,6 +72,7 @@ function deferred<T>() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
 });
 
 // ---------------------------------------------------------------------------
@@ -524,4 +525,18 @@ describe("Analytics — notes tab (pattern-analysis findings)", () => {
       expect(screen.getByText("لا توجد ملاحظات تحليلية للفترة والفلاتر الحالية.")).toBeInTheDocument();
     });
   });
+});
+
+it("opens the independent warning scope without loading unrelated general analytics or showing their filters", async () => {
+  window.history.replaceState(null, "", "/?screen=analytics&analysisTab=early-warning");
+  const fetchMock = vi.fn(async () => jsonResponse({
+    scope: { end: "2024-06-30", days: 14, region: "", facilityId: "" }, periods: [], asOf: "2024-07-01T00:00:00Z",
+    options: [], coverage: [], alerts: [], spread: [], totalSites: 0, assessedSites: 0, affectedSites: 0,
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Analytics />);
+  expect(await screen.findByText("لا يوجد موقع قابل للتقييم في هذا النطاق. غيّر تاريخ النهاية أو المدة أو الموقع؛ لا يمكن استنتاج غياب المشكلات.")).toBeInTheDocument();
+  expect(screen.queryByText("الفترة الزمنية")).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/analytics/early-warning?"), expect.anything());
 });
