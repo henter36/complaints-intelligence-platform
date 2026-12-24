@@ -1,3 +1,4 @@
+import { continuingSustainedImprovements } from "@/lib/analytics/period-change-digest";
 import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
@@ -322,7 +323,8 @@ function buildPatternAnalysisSections(patternAnalysis: FullAnalyticalData["patte
       { key: "continuing", label: "مشكلات مستمرة", value: digest.continuingProblems.length, format: "number" },
       { key: "worsened", label: "مشكلات تفاقمت", value: digest.worsenedProblems.length, format: "number" },
       { key: "relapsed", label: "عادت بعد تحسن", value: digest.relapsedProblems.length, format: "number" },
-      { key: "improved", label: "مواقع تحسنت", value: digest.improvedFacilities.length, format: "number" },
+      { key: "improved", label: "حالات تحسن جديدة", value: digest.improvedFacilities.length, format: "number" },
+      { key: "continuing_improvement", label: "حالات تواصل التحسن", value: continuingSustainedImprovements(digest).length, format: "number" },
       { key: "exited", label: "خرجت من الأولوية", value: digest.exitedPriorityList.length, format: "number" },
       { key: "spreading", label: "تصنيفات بدأت بالانتشار", value: digest.newlySpreadingClassifications.length, format: "number" },
     ];

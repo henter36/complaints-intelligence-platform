@@ -29,9 +29,7 @@ function facilityMatchesScope(
   scope: PatternAnalysisScope,
   facilityRegionLookup: ReadonlyMap<string, string>
 ): boolean {
-  if (scope.facility) {
-    return facility === scope.facility;
-  }
+  if (scope.facility && facility !== scope.facility) return false;
   if (scope.region) {
     if (!facility) return false;
     return facilityRegionLookup.get(facility) === scope.region;
@@ -52,15 +50,15 @@ function crossFacilitySpreadMatchesScope(
   facilityRegionLookup: ReadonlyMap<string, string>
 ): boolean {
   if (!scope.facility && !scope.region) return true;
-  const raw = finding.supportingMetrics.topContributingFacilities;
-  if (typeof raw !== "string") return true; // can't verify — don't hide a real org-wide signal
+  const raw = finding.supportingMetrics.affectedFacilities ?? finding.supportingMetrics.topContributingFacilities;
+  if (typeof raw !== "string") return false; // no verified scope match
   let facilities: string[];
   try {
     facilities = JSON.parse(raw);
   } catch {
-    return true;
+    return false;
   }
-  if (!Array.isArray(facilities)) return true;
+  if (!Array.isArray(facilities)) return false;
   return facilities.some((facility) => facilityMatchesScope(facility, scope, facilityRegionLookup));
 }
 
@@ -89,20 +87,16 @@ export function filterFindingsByScope(
   });
 }
 
-/**
- * Same scoping applied to the period-change digest's snapshots. Classification
- * scoping is not applied here — PatternSnapshot only carries a display label,
- * not a classificationId, so a classification-scoped report keeps the full
- * digest rather than risk a wrong label match.
- */
-/** Generic facility/region scoping for any digest row shaped `{ facility: string }` (e.g. WorsenedProblem). */
-export function filterByFacilityField<T extends { facility: string }>(
+/** Match stable classification IDs, not mutable display labels. */
+export function filterByFacilityField<T extends { facility: string; classificationId?: string | null }>(
   items: readonly T[],
   scope: PatternAnalysisScope,
   facilityRegionLookup: ReadonlyMap<string, string> = new Map()
 ): T[] {
-  if (!scope.facility && !scope.region) return [...items];
-  return items.filter((item) => facilityMatchesScope(item.facility, scope, facilityRegionLookup));
+  return items.filter((item) =>
+    (!scope.classificationId || item.classificationId === scope.classificationId)
+    && facilityMatchesScope(item.facility, scope, facilityRegionLookup)
+  );
 }
 
 export function filterDigestSnapshotsByScope(
@@ -110,28 +104,33 @@ export function filterDigestSnapshotsByScope(
   scope: PatternAnalysisScope,
   facilityRegionLookup: ReadonlyMap<string, string> = new Map()
 ): PatternSnapshot[] {
-  if (!scope.facility && !scope.region) return [...snapshots];
-  return snapshots.filter((snapshot) => facilityMatchesScope(snapshot.facility, scope, facilityRegionLookup));
+  return filterByFacilityField(snapshots, scope, facilityRegionLookup);
 }
 
-/**
- * Scopes every list in the digest by facility/region. `newlySpreadingClassifications`
- * is left untouched — spread is inherently an org-wide fact (spec §12's
- * "comparison baseline"), so a single-facility report still surfaces it as context.
- */
 export function filterPeriodChangeDigestByScope(
   digest: PeriodChangeDigest,
   scope: PatternAnalysisScope,
   facilityRegionLookup: ReadonlyMap<string, string> = new Map()
 ): PeriodChangeDigest {
   if (isEmptyScope(scope)) return digest;
+  // Legacy fixtures/serialized digests did not carry spread identities. Do not
+  // attribute an unverifiable classification to a selected classification.
+  const spread = digest.newlySpreadingDetails?.filter((item) =>
+    (!scope.classificationId || item.classificationId === scope.classificationId)
+    && item.facilities.some((facility) => facilityMatchesScope(facility, scope, facilityRegionLookup))
+  );
+  const fallbackSpread = scope.classificationId ? [] : digest.newlySpreadingClassifications;
   return {
     newProblems: filterDigestSnapshotsByScope(digest.newProblems, scope, facilityRegionLookup),
     continuingProblems: filterDigestSnapshotsByScope(digest.continuingProblems, scope, facilityRegionLookup),
     worsenedProblems: filterByFacilityField(digest.worsenedProblems, scope, facilityRegionLookup),
     relapsedProblems: filterDigestSnapshotsByScope(digest.relapsedProblems, scope, facilityRegionLookup),
     improvedFacilities: filterDigestSnapshotsByScope(digest.improvedFacilities, scope, facilityRegionLookup),
+    sustainedImprovements: digest.sustainedImprovements && filterDigestSnapshotsByScope(digest.sustainedImprovements, scope, facilityRegionLookup),
     exitedPriorityList: filterDigestSnapshotsByScope(digest.exitedPriorityList, scope, facilityRegionLookup),
-    newlySpreadingClassifications: digest.newlySpreadingClassifications,
+    newlySpreadingClassifications: spread
+      ? spread.map((item) => item.classificationLabel)
+      : fallbackSpread,
+    newlySpreadingDetails: spread,
   };
 }

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { mapAuthError, requireAdminApiSession } from "@/server/auth/auth-guard";
 import { getComplaintKpis } from "@/server/complaints/complaint-kpi-service";
-import { isComplaintQueryValidationError } from "@/server/complaints/complaint-query-service";
+import { isComplaintQueryValidationError, parseComplaintQuery } from "@/server/complaints/complaint-query-service";
 import { computeAnalyticsFindings } from "@/server/analytics/analytics-findings-service";
 import type { AnalyticalFinding } from "@/lib/analytics/analytical-finding";
 import type { PeriodChangeDigest } from "@/lib/analytics/period-change-digest";
-import { loadPatternAnalysisForFilters } from "@/server/analytics/pattern/pattern-report-integration-service";
+import { loadPatternAnalysisForFilters, type PatternAnalysisScope } from "@/server/analytics/pattern/pattern-report-integration-service";
 import { rankFindingsForExecutiveBrief } from "@/lib/analytics/finding-ranking";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,15 +16,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * period to build its trailing analysis window from. Without one there is
  * no reliable way to say "the last N periods" (spec §19: don't produce a
  * definitive conclusion on insufficient/ambiguous data), so it is skipped
- * rather than guessed. Scoped by region when the Analytics page has one
- * selected — department scoping is intentionally not applied here; the
- * engine aggregates by facility×classification, not department, so a
- * department filter cannot be verified against a finding without guessing.
+ * rather than guessed. Explicit filters are shared with the report engine.
  */
 async function loadPatternAnalysis(
   fromDate: string | null,
   toDate: string | null,
-  regionId: string | null
+  scope: PatternAnalysisScope
 ): Promise<{ findings: AnalyticalFinding[]; periodChangeDigest: PeriodChangeDigest | null; periods: { from: string; to: string }[] }> {
   if (!fromDate || !toDate) return { findings: [], periodChangeDigest: null, periods: [] };
 
@@ -34,7 +31,7 @@ async function loadPatternAnalysis(
     return { findings: [], periodChangeDigest: null, periods: [] };
   }
 
-  return loadPatternAnalysisForFilters(currentFrom, currentToExclusive, { region: regionId });
+  return loadPatternAnalysisForFilters(currentFrom, currentToExclusive, scope);
 }
 
 export const compareArabicLabels = (left: string, right: string): number =>
@@ -68,8 +65,16 @@ export async function GET(req: NextRequest) {
 
     const fromDate = url.searchParams.get("from");
     const toDate = url.searchParams.get("to");
-    const regionId = url.searchParams.get("regionId") ?? url.searchParams.get("region");
-    const patternAnalysis = await loadPatternAnalysis(fromDate, toDate, regionId);
+    const query = parseComplaintQuery(url.searchParams);
+    const patternAnalysis = await loadPatternAnalysis(fromDate, toDate, {
+      region: query.region ?? query.regionId,
+      facility: query.facility ?? query.facilityId,
+      classificationId: query.classificationId,
+      recordFilters: {
+        department: query.department ?? query.departmentId, categoryId: query.categoryId,
+        priority: query.priority, severity: query.severity, channel: query.channel, status: query.status,
+      },
+    });
     const findings = rankFindingsForExecutiveBrief([
       ...computeAnalyticsFindings(result, fromDate, toDate),
       ...patternAnalysis.findings,

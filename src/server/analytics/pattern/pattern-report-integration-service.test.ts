@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { PatternSeries, PatternSeriesRecord } from "./pattern-period-series-service";
 
 const mockLoadPatternSeries = vi.fn();
-vi.mock("./pattern-period-series-service", () => ({
+vi.mock("./pattern-period-series-service", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./pattern-period-series-service")>(),
   loadPatternSeries: (...args: unknown[]) => mockLoadPatternSeries(...args),
 }));
 
@@ -85,4 +86,30 @@ describe("loadPatternAnalysisForFilters", () => {
     expect(result.periods).toHaveLength(7);
     expect(result.periods[0].from).toBe("2026-01-01");
   });
+});
+
+describe("scope before display cap", () => {
+  it("retains a facility's finding even when outside the organization top ten", async () => {
+    const series = buildFixtureSeries();
+    series.records = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        genCountRecords("large-" + i, "cls-food", "التغذية", [20, 20, 20, 20, 20, 20, 20], "large-" + i)
+      ).flat(),
+      ...genCountRecords("small", "cls-food", "التغذية", [5, 5, 5, 5, 5, 5, 5], "small"),
+    ];
+    mockLoadPatternSeries.mockResolvedValueOnce(series);
+    const result = await loadPatternAnalysisForFilters(new Date(), new Date(), { facility: "small" });
+    expect(result.findings.some((finding) => finding.type === "CHRONIC_ISSUE" && finding.drilldownFilters.facility === "small")).toBe(true);
+  });
+});
+
+
+it("passes department and other record filters to the series loader and drilldown", async () => {
+  const recordFilters = { department: "التأهيل", channel: "الهاتف" };
+  mockLoadPatternSeries.mockResolvedValueOnce(buildFixtureSeries());
+  const result = await loadPatternAnalysisForFilters(new Date(), new Date(), { recordFilters, classificationId: "cls-food" });
+  expect(mockLoadPatternSeries).toHaveBeenLastCalledWith(expect.any(Date), expect.any(Date), 7, { recordFilters });
+  expect(result.findings).not.toHaveLength(0);
+  expect(result.findings.every((finding) => finding.drilldownFilters.department === "التأهيل" && finding.drilldownFilters.channel === "الهاتف")).toBe(true);
+  expect(result.findings.every((finding) => finding.drilldownFilters.classificationId === "cls-food")).toBe(true);
 });

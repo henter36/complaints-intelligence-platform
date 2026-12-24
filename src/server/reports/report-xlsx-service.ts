@@ -16,7 +16,7 @@ import type { PatternAnalysisReportData } from "@/server/analytics/pattern/patte
 import { toFindingTableRows } from "@/lib/analytics/finding-table-rows";
 import { findingTypeLabel } from "@/lib/analytics/finding-labels";
 import type { AnalyticalFinding } from "@/lib/analytics/analytical-finding";
-import type { PatternSnapshot } from "@/lib/analytics/period-change-digest";
+import { continuingSustainedImprovements, type PatternSnapshot } from "@/lib/analytics/period-change-digest";
 
 const FORMULA_INJECTION_PATTERN = /^[=+\-@]/;
 
@@ -622,7 +622,8 @@ function buildPeriodChangeDigestSheet(
       details: `${w.from} → ${w.to}`,
     })),
     ...snapshotRows("عادت بعد تحسن", digest.relapsedProblems),
-    ...snapshotRows("موقع تحسن", digest.improvedFacilities),
+    ...snapshotRows("حالة تحسن جديدة", digest.improvedFacilities),
+    ...snapshotRows("حالة تواصل التحسن", continuingSustainedImprovements(digest)),
     ...snapshotRows("خرجت من الأولوية", digest.exitedPriorityList),
     ...digest.newlySpreadingClassifications.map((label) => ({
       category: "تصنيف بدأ بالانتشار",
