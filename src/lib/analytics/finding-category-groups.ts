@@ -40,6 +40,7 @@ const CATEGORY_DEFINITIONS: CategoryDefinition[] = [
   { id: "multi_issue_facility", label: "مواقع متعددة المشكلات", matches: hasType(["MULTI_ISSUE_FACILITY"]) },
   { id: "sustained_improvement", label: "تحسن مستدام", matches: hasType(["SUSTAINED_IMPROVEMENT"]) },
   { id: "relapse", label: "عودة المشكلة بعد تحسن", matches: isTrendPattern(true) },
+  { id: "coverage", label: "قيود اكتمال بيانات الفترات", matches: hasType(["DATA_QUALITY"]) },
 ];
 
 export function groupFindingsByCategory(findings: readonly AnalyticalFinding[]): FindingCategoryGroup[] {

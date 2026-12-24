@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { buildComplaintWhere, parseComplaintQuery, type ComplaintQuery } from "@/server/complaints/complaint-query-service";
 import { enumerateConsecutivePeriods, type HalfOpenDateRange } from "@/lib/reports/period-range";
 import {
   isFacilityEventEligible,
@@ -20,6 +21,7 @@ const patternSelect = {
   complaintDate: true,
   receivedAt: true,
   facility: true,
+  region: true,
   classificationId: true,
   classification: { select: { id: true, nameAr: true } },
   subject: true,
@@ -35,6 +37,7 @@ export type PatternSeriesRecord = {
   complaintId: string;
   periodIndex: number;
   facility: string;
+  region?: string | null;
   classificationId: string | null;
   classificationLabel: string | null;
   subject: string;
@@ -60,10 +63,17 @@ function resolvePeriodIndex(date: Date, periods: HalfOpenDateRange[]): number | 
   return null;
 }
 
+export type PatternRecordFilters = Partial<Pick<ComplaintQuery,
+  "department" | "categoryId" | "priority" | "severity" | "channel" | "status"
+>>;
+
 export type LoadPatternSeriesOptions = {
-  /** Optional non-date filters (region, department, ...) reserved for future scoping; unused today. */
-  facility?: string;
+  recordFilters?: PatternRecordFilters;
 };
+
+export function patternRecordFilterParams(filters: PatternRecordFilters = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(filters).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0));
+}
 
 /**
  * `currentFrom`/`currentToExclusive` describe the most recent (current)
@@ -74,17 +84,18 @@ export async function loadPatternSeries(
   currentFrom: Date,
   currentToExclusive: Date,
   windowPeriods: number,
-  _options: LoadPatternSeriesOptions = {}
+  options: LoadPatternSeriesOptions = {}
 ): Promise<PatternSeries> {
   const periods = enumerateConsecutivePeriods(currentFrom, currentToExclusive, windowPeriods);
   if (periods.length === 0) return { periods: [], records: [] };
 
   const earliestFrom = periods[0].from;
+  const filters = buildComplaintWhere(parseComplaintQuery(new URLSearchParams(patternRecordFilterParams(options.recordFilters))));
 
   const [rows, facilityRegistry] = await Promise.all([
     db.complaint.findMany({
       where: {
-        isDeleted: false,
+        ...filters,
         OR: [
           { complaintDate: { gte: earliestFrom, lt: currentToExclusive } },
           { complaintDate: null, receivedAt: { gte: earliestFrom, lt: currentToExclusive } },
@@ -107,6 +118,7 @@ export async function loadPatternSeries(
       complaintId: row.id,
       periodIndex,
       facility: row.facility?.trim() || UNSPECIFIED_FACILITY,
+      region: row.region,
       classificationId: row.classificationId,
       classificationLabel: row.classification?.nameAr ?? null,
       subject: row.subject,

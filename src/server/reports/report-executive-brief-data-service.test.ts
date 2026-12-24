@@ -3787,6 +3787,16 @@ describe("buildExecutiveConclusions", () => {
     expect(elevenComplaints[0]!.text).not.toContain("11 شكاوى");
   });
 
+  it("includes continuing sustained improvements in the executive conclusion even with no newly improved cases", () => {
+    const improved = sustainedImprovementFixture({ facility: "إصلاحية جدة", classificationLabel: "الرعاية الصحية" });
+    const result = buildExecutiveConclusions({
+      topClassifications: [], currentPeriodTotal: 10, patternFindings: [improved.finding],
+      periodChangeDigest: { ...EMPTY_DIGEST, improvedFacilities: [], sustainedImprovements: [improved.snapshot] },
+      regionChanges: [], hasPreviousPeriod: true,
+    });
+    expect(result.find((row) => row.title === "تحسن مستدام")?.text).toContain("إصلاحية جدة");
+  });
+
   it("K. a realistic fixture (matching the acceptance style) produces exactly 4 distinct, non-empty executive conclusions", () => {
     const improvedA = sustainedImprovementFixture({ facility: "إصلاحية جدة", classificationLabel: "الرعاية الصحية" });
     const improvedB = sustainedImprovementFixture({ facility: "إصلاحية جدة", classificationLabel: "الوكالات" });

@@ -308,3 +308,69 @@ describe("computePatternFindings — SUSTAINED_IMPROVEMENT previousValue (regres
     expect(findings.some((f) => f.type === "SUSTAINED_IMPROVEMENT" && f.entityName.includes("الوكالات"))).toBe(false);
   });
 });
+
+describe("pattern correctness regression", () => {
+  it("does not count the extra comparison period in the current repeat denominator", () => {
+    const records = genCountRecords("سجن أ", "cls", "التغذية", [20, 5, 5, 5, 5, 5, 5], "repeat");
+    records.forEach((row) => { row.complainantIdentifier = "same-person"; });
+    const findings = computePatternFindings({ periods: buildPeriods(7), records });
+    const repeat = findings.find((finding) => finding.type === "REPEAT_COMPLAINANT");
+    expect(repeat?.supportingMetrics.repeatSharePercent).toBe(100);
+    expect(repeat?.currentValue).toBe(30);
+    const chronic = findings.find((finding) => finding.type === "CHRONIC_ISSUE");
+    expect(chronic?.supportingMetrics.repeatRatePercent).toBe(100);
+  });
+
+  it("reports newly spreading classifications using the previous-period baseline", () => {
+    const records = ["A", "B", "C"].flatMap((facility) =>
+      genCountRecords(facility, "health", "الرعاية الصحية", [5, 5, 5, 5, 5, 5, 10], facility)
+    );
+    const digest = computePeriodChangeDigest({ periods: buildPeriods(7), records });
+    expect(digest.newlySpreadingClassifications).toEqual(["الرعاية الصحية"]);
+  });
+});
+
+describe("period snapshots and evidence coverage", () => {
+  it("uses the same real priority bands in both windows", () => {
+    const series = {
+      periods: buildPeriods(7),
+      records: genCountRecords("A", "health", "الرعاية الصحية", [5, 5, 5, 5, 5, 5, 20], "s"),
+    };
+    const digest = computePeriodChangeDigest(series);
+    expect(digest.worsenedProblems).toEqual([expect.objectContaining({ facility: "A", classificationId: "health", from: "LOW", to: "MEDIUM" })]);
+  });
+
+  it("retains an ongoing improvement outside the newly-improved digest", () => {
+    const series = {
+      periods: buildPeriods(7),
+      records: genCountRecords("A", "health", "الرعاية الصحية", [40, 35, 30, 25, 20, 15, 10], "s"),
+    };
+    const digest = computePeriodChangeDigest(series);
+    expect(digest.improvedFacilities).toEqual([]);
+    expect(digest.sustainedImprovements).toEqual([expect.objectContaining({ facility: "A", classificationId: "health" })]);
+  });
+
+  it("does not confirm sustained improvement when a facility has no activity in the final period", () => {
+    const series = {
+      periods: buildPeriods(7),
+      records: genCountRecords("A", "health", "الرعاية الصحية", [30, 30, 25, 20, 15, 10, 0], "s"),
+    };
+    const findings = computePatternFindings(series);
+    expect(findings.some((finding) => finding.type === "SUSTAINED_IMPROVEMENT")).toBe(false);
+    expect(findings.some((finding) => finding.type === "DATA_QUALITY" && finding.supportingMetrics.coverageUnverified === true)).toBe(true);
+    expect(computePeriodChangeDigest(series).sustainedImprovements).toEqual([]);
+  });
+
+  it("retains a classification decline to zero when other complaints show activity at the facility", () => {
+    const series = {
+      periods: buildPeriods(7),
+      records: [
+        ...genCountRecords("A", "health", "الرعاية الصحية", [30, 30, 25, 20, 15, 10, 0], "s"),
+        ...genCountRecords("A", "other", "التغذية", [1, 1, 1, 1, 1, 1, 1], "other"),
+      ],
+    };
+    expect(computePatternFindings(series)).toContainEqual(expect.objectContaining({
+      type: "SUSTAINED_IMPROVEMENT", entityId: "health", currentValue: 0, changeRate: -100,
+    }));
+  });
+});
