@@ -899,7 +899,7 @@ export function ComplaintsExplorer() {
             </div>
           </div>
 
-          {appliedFilters.unclassifiedOnly && <p className="text-xs text-muted-foreground">النطاق الحالي: الشكاوى بلا تصنيف فقط. <button className="underline" onClick={() => { setFilters(f => ({ ...f, unclassifiedOnly: false })); setAppliedFilters(f => ({ ...f, unclassifiedOnly: false })); }}>إزالة المرشح</button></p>}
+          {appliedFilters.unclassifiedOnly && <p className="text-xs text-muted-foreground">النطاق الحالي: الشكاوى بلا تصنيف فقط. <button type="button" className="underline" onClick={() => { setFilters(f => ({ ...f, unclassifiedOnly: false })); setAppliedFilters(f => ({ ...f, unclassifiedOnly: false })); }}>إزالة المرشح</button></p>}
           {appliedFilters.excludeTechnicalDuplicates && <p className="text-xs text-muted-foreground">النطاق الحالي يستبعد السجلات الموسومة كتكرار تقني.</p>}
 
           {/* Advanced filters */}

@@ -8,6 +8,6 @@ export async function GET(request: NextRequest) {
     await requireAdminApiSession(request);
     return NextResponse.json(await loadChangeDriversSnapshot(request.nextUrl.searchParams), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return earlyWarningError(error);
+    return earlyWarningError(error, "drivers");
   }
 }

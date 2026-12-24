@@ -13,6 +13,6 @@ export async function GET(request: NextRequest) {
       "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="change-drivers.pdf"', "Cache-Control": "no-store",
     } });
   } catch (error) {
-    return earlyWarningError(error);
+    return earlyWarningError(error, "drivers");
   }
 }

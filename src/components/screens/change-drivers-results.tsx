@@ -8,7 +8,11 @@ import type { WarningPeriod } from "@/lib/analytics/early-warning";
 
 type Open = (query: Record<string, string>) => void;
 const signed = (value: number) => value > 0 ? "+" + value : String(value);
-const color = (value: number) => value > 0 ? "text-red-700 dark:text-red-300" : value < 0 ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground";
+function color(value: number): string {
+  if (value > 0) return "text-red-700 dark:text-red-300";
+  if (value < 0) return "text-emerald-700 dark:text-emerald-300";
+  return "text-muted-foreground";
+}
 const PAGE_SIZE = 12;
 
 function Summary({ totals }: Readonly<{ totals: DriverTotals }>) {
