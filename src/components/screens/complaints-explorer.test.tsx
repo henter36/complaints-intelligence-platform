@@ -87,6 +87,17 @@ describe("complaints explorer helpers", () => {
     expect(exportQuery.get("aiAnalyzed")).toBe("true");
   });
 
+  it("propagates the opt-in technical-duplicate filter into list and export queries", () => {
+    const filtered = { ...baseFilters, excludeTechnicalDuplicates: true };
+    const list = buildComplaintQuery(filtered, "receivedDate", "desc", 1);
+    const exported = buildComplaintQuery(filtered, "receivedDate", "desc");
+    list.delete("page");
+    expect(list.toString()).toBe(exported.toString());
+    expect(exported.get("excludeTechnicalDuplicates")).toBe("true");
+    expect(buildComplaintQuery(baseFilters, "receivedDate", "desc").has("excludeTechnicalDuplicates")).toBe(false);
+    expect(countActiveFilters(filtered)).toBe(countActiveFilters(baseFilters) + 1);
+  });
+
   it("carries the opaque complainantToken (never a raw identifier) through the URL query", () => {
     const listQuery = buildComplaintQuery(baseFilters, "receivedDate", "desc");
     expect(listQuery.get("complainantToken")).toBe("opaque-token-value");
