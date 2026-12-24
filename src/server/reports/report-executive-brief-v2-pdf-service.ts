@@ -1257,29 +1257,121 @@ function formatFollowUpTotalComplaints(row: FacilityFollowUpRow): string {
   return formatReportNumber(row.totalComplaints);
 }
 
-/**
- * Numeric repeat/spread text (spec §10) — never a person's identifier, and
- * never a vague qualitative label like "منتشر بين عدة أشخاص". Shows both
- * signals together when both apply.
- */
-function formatRepeatOrSpreadCell(row: FacilityFollowUpRow): string {
-  const segments: string[] = [];
-  if (row.repeatComplainants !== null) {
-    const complaints = row.repeatComplaints !== null ? ` / ${formatReportNumber(row.repeatComplaints)} شكوى` : "";
-    segments.push(`تكرار: ${formatReportNumber(row.repeatComplainants)} أشخاص${complaints}`);
-  }
-  if (row.spreadComplainants !== null) {
-    const complaints = row.spreadComplaints !== null ? ` / ${formatReportNumber(row.spreadComplaints)} شكوى` : "";
-    segments.push(`انتشار: ${formatReportNumber(row.spreadComplainants)} شخصاً${complaints}`);
-  }
-  return segments.length > 0 ? segments.join(" | ") : "—";
+/** Separate the evidence measures rather than competing for one clipped cell. */
+const FOLLOW_UP_COLUMNS: readonly ColDef[] = [
+  { key: "facility", label: "السجن", weight: 1.3 },
+  { key: "totalComplaints", label: "شكاوى الفترة", weight: 0.85 },
+  { key: "topIssueLabel", label: "أبرز مشكلة", weight: 1.2 },
+  { key: "patternLabel", label: "النمط", weight: 0.9 },
+  { key: "streakPeriods", label: "مدة الاستمرار", weight: 0.85 },
+  { key: "repeat", label: "التكرار", weight: 1.0 },
+  { key: "spread", label: "الانتشار", weight: 1.0 },
+  { key: "priorityBand", label: "الأولوية", weight: 0.65 },
+];
+
+const FOLLOW_UP_SCOPE_NOTE = "التكرار عبر فترات القياس، والانتشار لموضوع واحد في الفترة الحالية. قد يتزامن التحسن في تصنيف مع استمرار رصد التكرار عبر الفترات.";
+
+function formatEvidenceCounts(people: number | null, complaints: number | null): string {
+  const lines: string[] = [];
+  if (people !== null) lines.push(`الأشخاص: ${formatReportNumber(people)}`);
+  if (complaints !== null) lines.push(`الشكاوى: ${formatReportNumber(complaints)}`);
+  return lines.length > 0 ? lines.join("\n") : "—";
+}
+
+function followUpIssueLabel(row: FacilityFollowUpRow): string {
+  if (row.topIssueLabel !== "—" && row.topIssueLabel.trim()) return row.topIssueLabel;
+  const repeat = row.repeatComplainants !== null || row.repeatComplaints !== null;
+  const spread = row.spreadComplainants !== null || row.spreadComplaints !== null;
+  if (repeat && spread) return "تكرار وانتشار";
+  if (repeat) return "تكرار الشكاوى";
+  if (spread) return "انتشار الشكاوى";
+  return "—";
 }
 
 function formatFacilityFollowUpCell(row: FacilityFollowUpRow, key: string): string {
   if (key === "streakPeriods") return row.streakPeriods === null ? "—" : formatReportNumber(row.streakPeriods);
   if (key === "totalComplaints") return formatFollowUpTotalComplaints(row);
-  if (key === "repeatOrSpread") return formatRepeatOrSpreadCell(row);
+  if (key === "repeat") return formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints);
+  if (key === "spread") return formatEvidenceCounts(row.spreadComplainants, row.spreadComplaints);
+  if (key === "topIssueLabel") return followUpIssueLabel(row);
   return formatTableValue((row as Record<string, unknown>)[key]);
+}
+
+/** The PDFKit right-align path does not account for extra word spacing.
+ * Anchor prepared visual lines explicitly, with their entire ink width
+ * inside the intended cell/card. No automatic second wrapping of RTL text.
+ */
+function drawPreparedRightLine(doc: PDFKit.PDFDocument, text: string, x: number, y: number, width: number): void {
+  const spaces = (text.match(/ /g) ?? []).length;
+  const renderedWidth = doc.widthOfString(text) + spaces * WORD_SPACING;
+  doc.text(text, x + width - renderedWidth, y, { lineBreak: false, wordSpacing: WORD_SPACING });
+}
+
+function followUpColumnWidths(width: number): number[] {
+  const totalWeight = FOLLOW_UP_COLUMNS.reduce((sum, col) => sum + col.weight, 0);
+  return FOLLOW_UP_COLUMNS.map((col) => width * col.weight / totalWeight);
+}
+
+const FOLLOW_UP_CELL_PAD_X = 7;
+const FOLLOW_UP_CELL_PAD_Y = 5;
+
+function layoutFollowUpCells(doc: PDFKit.PDFDocument, cells: readonly string[], widths: readonly number[]) {
+  const layouts = cells.map((cell, index) => preparePdfTextLayout(doc, cell, {
+    width: widths[index] - FOLLOW_UP_CELL_PAD_X * 2,
+    wordSpacing: WORD_SPACING,
+    splitOversizedTokens: true,
+  }));
+  const height = Math.max(FACILITY_ROW_HEIGHT, ...layouts.map((layout) => layout.height + FOLLOW_UP_CELL_PAD_Y * 2));
+  return { layouts, height };
+}
+
+function planFollowUpTable(doc: PDFKit.PDFDocument, rows: readonly FacilityFollowUpRow[], width: number) {
+  const widths = followUpColumnWidths(width);
+  doc.font("Bold").fontSize(REPORT_DESIGN_TOKENS.fontSize.tableHeader);
+  const header = layoutFollowUpCells(doc, FOLLOW_UP_COLUMNS.map((col) => col.label), widths);
+  doc.font("Body").fontSize(REPORT_DESIGN_TOKENS.fontSize.table);
+  const body = rows.map((row) => layoutFollowUpCells(doc, FOLLOW_UP_COLUMNS.map((col) => formatFacilityFollowUpCell(row, col.key)), widths));
+  return { widths, header, body, height: header.height + body.reduce((sum, row) => sum + row.height, 0) };
+}
+
+function drawFollowUpRow(doc: PDFKit.PDFDocument, plan: ReturnType<typeof layoutFollowUpCells>, widths: readonly number[], x: number, y: number, width: number): void {
+  let right = x + width;
+  plan.layouts.forEach((layout, index) => {
+    right -= widths[index];
+    layout.lines.forEach((line, lineIndex) => {
+      drawPreparedRightLine(doc, line.visualText, right + FOLLOW_UP_CELL_PAD_X, y + FOLLOW_UP_CELL_PAD_Y + lineIndex * layout.lineHeight, widths[index] - FOLLOW_UP_CELL_PAD_X * 2);
+    });
+  });
+}
+
+function drawFollowUpTable(doc: PDFKit.PDFDocument, rows: readonly FacilityFollowUpRow[], x: number, y: number, width: number): number {
+  const plan = planFollowUpTable(doc, rows, width);
+  doc.roundedRect(x, y, width, plan.header.height, REPORT_DESIGN_TOKENS.card.radius).fill(COLORS.primary);
+  doc.font("Bold").fontSize(REPORT_DESIGN_TOKENS.fontSize.tableHeader).fillColor(COLORS.white);
+  drawFollowUpRow(doc, plan.header, plan.widths, x, y, width);
+  let rowY = y + plan.header.height;
+  doc.font("Body").fontSize(REPORT_DESIGN_TOKENS.fontSize.table);
+  plan.body.forEach((row, index) => {
+    if (index % 2 === 1) doc.rect(x, rowY, width, row.height).fill(COLORS.tableRowAlternate);
+    doc.moveTo(x, rowY + row.height).lineTo(x + width, rowY + row.height).strokeColor(COLORS.border).stroke();
+    doc.fillColor(COLORS.primary);
+    drawFollowUpRow(doc, row, plan.widths, x, rowY, width);
+    rowY += row.height;
+  });
+  resetInk(doc);
+  return rowY;
+}
+
+function layoutFollowUpNote(doc: PDFKit.PDFDocument, width: number) {
+  doc.font("Body").fontSize(10.5);
+  return preparePdfTextLayout(doc, FOLLOW_UP_SCOPE_NOTE, { width, wordSpacing: WORD_SPACING });
+}
+
+function drawFollowUpNote(doc: PDFKit.PDFDocument, x: number, y: number, width: number): number {
+  const note = layoutFollowUpNote(doc, width);
+  doc.fillColor(COLORS.neutral);
+  note.lines.forEach((line, index) => drawPreparedRightLine(doc, line.visualText, x, y + index * note.lineHeight, width));
+  return y + note.height + 5;
 }
 
 /**
@@ -1530,7 +1622,7 @@ export const PRACTICE_DESCRIPTION_FONT_SIZE = 10.5;
 const PRACTICE_BADGE_FONT_SIZE = 9.5;
 /** Section subtitle above the practice grid — not footer/badge print, so it follows the >=10.5pt body-text floor. */
 const PRACTICE_SUBTITLE_FONT_SIZE = 10.5;
-const PRACTICE_CARD_PAD_X = 10;
+const PRACTICE_CARD_PAD_X = 14;
 const PRACTICE_CARD_PAD_TOP = 8;
 const PRACTICE_CARD_PAD_BOTTOM = 8;
 const PRACTICE_BADGE_TO_TITLE_GAP = 4;
@@ -1624,7 +1716,7 @@ function drawOperationalPracticesSection(
   doc.font("Body").fontSize(PRACTICE_SUBTITLE_FONT_SIZE).fillColor(COLORS.neutral);
   const subtitleLayout = preparePdfTextLayout(doc, PRACTICE_SECTION_SUBTITLE, { width, align: "right", wordSpacing: WORD_SPACING });
   subtitleLayout.lines.forEach((line, idx) => {
-    doc.text(line.visualText, x, cursorY + idx * subtitleLayout.lineHeight, { width, align: "right", wordSpacing: WORD_SPACING, lineBreak: false });
+    drawPreparedRightLine(doc, line.visualText, x, cursorY + idx * subtitleLayout.lineHeight, width);
   });
   const gridY = cursorY + subtitleLayout.height;
 
@@ -1666,7 +1758,7 @@ function drawOperationalPracticesSection(
     // which the invariant test in operational-practices.test.ts guarantees
     // fits well within this budget.
     titleLayout.lines.slice(0, PRACTICE_TITLE_MAX_LINES).forEach((line) => {
-      doc.text(line.visualText, textX, lineY, { width: innerW, align: "right", wordSpacing: WORD_SPACING, lineBreak: false });
+      drawPreparedRightLine(doc, line.visualText, textX, lineY, innerW);
       lineY += titleLineH;
     });
 
@@ -1674,7 +1766,7 @@ function drawOperationalPracticesSection(
     doc.font("Body").fontSize(PRACTICE_DESCRIPTION_FONT_SIZE).fillColor(COLORS.text);
     const descriptionLayout = preparePdfTextLayout(doc, practice.description, { width: innerW, align: "right", wordSpacing: WORD_SPACING });
     descriptionLayout.lines.slice(0, PRACTICE_DESCRIPTION_MAX_LINES).forEach((line) => {
-      doc.text(line.visualText, textX, lineY, { width: innerW, align: "right", wordSpacing: WORD_SPACING, lineBreak: false });
+      drawPreparedRightLine(doc, line.visualText, textX, lineY, innerW);
       lineY += descriptionLineH;
     });
   });
@@ -1939,7 +2031,9 @@ export function planPage4Layout(
     additionalReservedHeight: fixedSectionReserve,
   });
 
-  y += FACILITY_SECTION_TITLE_H + FACILITY_TABLE_HEADER_H + facilityRowCounts.topRows * FACILITY_ROW_HEIGHT + gap;
+  const selectedFollowUpRows = followUpRows.slice(0, facilityRowCounts.topRows);
+  const followUpNoteHeight = selectedFollowUpRows.length > 0 ? layoutFollowUpNote(doc, contentWidth).height + 5 : 0;
+  y += FACILITY_SECTION_TITLE_H + followUpNoteHeight + planFollowUpTable(doc, selectedFollowUpRows, contentWidth).height + gap;
   y += FACILITY_SECTION_TITLE_H + sustainedImprovementNoteReserve
     + FACILITY_TABLE_HEADER_H + facilityRowCounts.bottomRows * FACILITY_ROW_HEIGHT + gap;
   y += practicesReserve;
@@ -1978,7 +2072,7 @@ function renderPage4(ctx: V2Context): void {
   const page4Plan = planPage4Layout(doc, brief, margin, contentWidth);
 
   // ── Continuing problems by facility × classification (V2-only; multi-period, sourced from the shared pattern-analysis engine — never department-based) ──
-  y = drawSectionTitle(doc, "أبرز المشكلات المستمرة حسب السجن والتصنيف", margin, y, contentWidth);
+  y = drawSectionTitle(doc, "أبرز اتجاهات الشكاوى حسب السجن والتصنيف", margin, y, contentWidth);
   if (trendRows && trendRows.length > 0) {
     const trendCols: ColDef[] = [
       { key: "facility", label: "السجن", weight: 1.3 },
@@ -2049,15 +2143,6 @@ function renderPage4(ctx: V2Context): void {
   // while that table has real data) to try to keep room for every actual
   // conclusion — page 4 grows instead once the floor itself doesn't fit.
   const facilityRowCounts = { topRows: page4Plan.topRows, bottomRows: page4Plan.bottomRows };
-  const followUpCols: ColDef[] = [
-    { key: "facility", label: "السجن", weight: 1.3 },
-    { key: "totalComplaints", label: "شكاوى الفترة", weight: 0.85 },
-    { key: "topIssueLabel", label: "أبرز مشكلة", weight: 1.2 },
-    { key: "patternLabel", label: "النمط", weight: 0.9 },
-    { key: "streakPeriods", label: "مدة الاستمرار", weight: 0.85 },
-    { key: "repeatOrSpread", label: "التكرار/الانتشار", weight: 1.5 },
-    { key: "priorityBand", label: "الأولوية", weight: 0.65 },
-  ];
   const sustainedImprovementCols: ColDef[] = [
     { key: "facility", label: "السجن", weight: 1.3 },
     { key: "classificationLabel", label: "مجال التحسن", weight: 1.3 },
@@ -2069,16 +2154,9 @@ function renderPage4(ctx: V2Context): void {
   ];
 
   y = drawSectionTitle(doc, "السجون الأكثر حاجة للمتابعة", margin, y, contentWidth);
-  y = drawTable({
-    doc,
-    rows: followUpRows.slice(0, facilityRowCounts.topRows),
-    columns: followUpCols,
-    x: margin,
-    y,
-    width: contentWidth,
-    rowHeight: rowH,
-    formatCell: formatFacilityFollowUpCell,
-  });
+  const selectedFollowUpRows = followUpRows.slice(0, facilityRowCounts.topRows);
+  if (selectedFollowUpRows.length > 0) y = drawFollowUpNote(doc, margin, y, contentWidth);
+  y = drawFollowUpTable(doc, selectedFollowUpRows, margin, y, contentWidth);
   y += gap;
 
   // "أبرز" (never the bare "حالات التحسن المستدام") because the table only

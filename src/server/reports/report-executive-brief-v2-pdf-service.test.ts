@@ -694,6 +694,49 @@ describe("V2 page 4 — classification trends replace classification changes (sp
   });
 });
 
+describe("V2 follow-up evidence cells", () => {
+  it("renders both numeric evidence measures without ellipses, distinguishes their periods, and keeps the four-page invariant", async () => {
+    const source = makeV2Brief().facilitiesNeedingFollowUp![0];
+    const { rendered, joined, result } = await captureRenderedPdfText(makeV2Report({
+      briefData: makeV2Brief({ facilitiesNeedingFollowUp: [{
+        ...source,
+        topIssueLabel: "—",
+        repeatComplainants: 12345,
+        repeatComplaints: 67890,
+        spreadComplainants: 1234,
+        spreadComplaints: 5678,
+      }] }),
+    }));
+    for (const value of ["التكرار", "الانتشار", "الأشخاص: 12,345", "الشكاوى: 67,890", "الأشخاص: 1,234", "الشكاوى: 5,678", "تكرار وانتشار"]) {
+      expect(rendered).toContain(preparePdfText(value));
+    }
+    expect(joined).toContain(preparePdfText("التكرار عبر فترات القياس، والانتشار لموضوع واحد في الفترة الحالية. قد يتزامن التحسن في تصنيف مع استمرار رصد التكرار عبر الفترات."));
+    expect(countPageObjects(result.buffer)).toBe(4);
+  });
+  it("keeps alternating and following rows in the primary ink color", async () => {
+    const source = makeV2Brief().facilitiesNeedingFollowUp![0];
+    const facilities = ["سجن اختبار أول", "سجن اختبار ثان", "سجن اختبار ثالث"];
+    const textSpy = vi.spyOn(PDFDocument.prototype, "text");
+    const fillSpy = vi.spyOn(PDFDocument.prototype, "fillColor");
+    try {
+      await renderExecutiveBriefV2Pdf(makeV2Report({ briefData: makeV2Brief({
+        facilitiesNeedingFollowUp: facilities.map((facility) => ({ ...source, facility })),
+      }) }));
+      for (const facility of facilities) {
+        const index = textSpy.mock.calls.findIndex((call) => call[0] === preparePdfText(facility));
+        expect(index).toBeGreaterThanOrEqual(0);
+        const order = textSpy.mock.invocationCallOrder[index];
+        const lastFill = fillSpy.mock.invocationCallOrder.findLastIndex((callOrder) => callOrder < order);
+        expect(fillSpy.mock.calls[lastFill][0]).toBe(REPORT_DESIGN_TOKENS.colors.primary);
+      }
+    } finally {
+      textSpy.mockRestore();
+      fillSpy.mockRestore();
+    }
+  });
+
+});
+
 describe("V2 page 4 — operational practices grid (\"ممارسات تشغيلية مقترحة\")", () => {
   it("renders exactly the 4 fixture cards' titles and descriptions verbatim (every wrapped line, no truncation), the section title, and never an internal field", async () => {
     const { rendered } = await captureRenderedPdfText(makeV2Report());
