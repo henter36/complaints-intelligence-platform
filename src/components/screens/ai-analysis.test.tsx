@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ─── Shared toast spy ─────────────────────────────────────────────────────────
 
-let toastSpy: ReturnType<typeof vi.fn>;
+let toastSpy: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
 
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: (...args: unknown[]) => toastSpy(...args) }),

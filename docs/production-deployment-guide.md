@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 20+ (tested on 24)
+- Node.js 24.x (required by the release readiness check)
 - 1GB+ disk space
 - A reverse proxy (nginx/caddy) for HTTPS
 - SQLite 3.x (built into Node.js via better-sqlite3)
@@ -17,7 +17,9 @@ runtime dependency on it. So `prisma` lives in `devDependencies`, and
 needs the Prisma CLI — `db:generate`, `db:validate`, `migrate deploy`, `db
 seed` — must run with devDependencies installed (`npm ci`, not `npm ci
 --omit=dev`), and why `npm run audit:runtime` (`npm audit --omit=dev`, the
-CI hard gate) never sees `prisma`'s own dependency tree.
+CI hard gate) checks the resolved dependency tree, including optional peer
+links when npm marks them runtime-reachable. Prisma CLI remains a devDependency;
+its vulnerable transitive packages must not be dismissed on that basis alone.
 
 This project's operational scripts (`backup:*`, `integrity:check`,
 `release:*`, `reports:cleanup`, `ai:cleanup`, `auth:*` — see "Scheduled
@@ -353,8 +355,8 @@ serves `/login`/static assets/`.next/static` chunks with the expected
 security headers, and a direct `@prisma/client` query against a real
 migrated test database succeeds — all using only files inside that copy.
 `npm audit --omit=dev --audit-level=high` already reports 0 vulnerabilities
-against the full `dependencies` tree (see "Dependency Policy"), so nothing
-extra needs pruning or auditing on this host.
+against the full `dependencies` tree (see "Dependency Policy"), at the time of verification. Rerun the audit for every release; advisories
+can change independently of code changes.
 
 **Migrations, backups, integrity checks, and any other `tsx`-based
 operational command still need to run from a full, un-pruned checkout**

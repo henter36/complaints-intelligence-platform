@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import PDFDocument from "pdfkit";
 import {
   createRepeatPdfDocument,
@@ -9,7 +9,9 @@ import {
 import { preparePdfTextLayout } from "@/server/reports/arabic-pdf-text";
 import { REPORT_DESIGN_TOKENS } from "@/lib/reports/design-tokens";
 
-function collectTextCalls(spy: ReturnType<typeof vi.spyOn>) {
+afterEach(() => vi.restoreAllMocks());
+
+function collectTextCalls(spy: { mock: { calls: readonly (readonly unknown[])[] } }) {
   return spy.mock.calls.map((call) => ({
     text: String(call[0]),
     options: (call[3] ?? {}) as Record<string, unknown>,

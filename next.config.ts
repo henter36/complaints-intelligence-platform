@@ -23,7 +23,10 @@ const nextConfig: NextConfig = {
   // relative to their installed location on disk; bundling them through
   // webpack/Turbopack breaks that resolution (ENOENT for Helvetica.afm), so
   // they must run as plain, un-bundled Node requires at runtime.
-  serverExternalPackages: ["pdfkit", "fontkit"],
+  // ExcelJS's unzipper has an optional S3 adapter resolved only if called.
+  // The app uses local XLSX buffers/files, not the S3 adapter. Keep the
+  // Node-only package external so the bundler does not eagerly resolve it.
+  serverExternalPackages: ["pdfkit", "fontkit", "exceljs"],
   outputFileTracingIncludes: {
     "/api/reports/**": [
       "./src/server/reports/assets/**",

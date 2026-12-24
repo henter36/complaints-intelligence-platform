@@ -131,7 +131,7 @@ function params(query: string): URLSearchParams {
   return new URLSearchParams(query);
 }
 
-function collectTextCalls(spy: ReturnType<typeof vi.spyOn>): string[] {
+function collectTextCalls(spy: { mock: { calls: readonly (readonly unknown[])[] } }): string[] {
   return spy.mock.calls.map((call) => String(call[0]));
 }
 

@@ -3,7 +3,7 @@
   "version": "0.2.1",
   "private": true,
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "next dev -p 3000",
@@ -87,16 +87,16 @@
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
     "exceljs": "^4.4.0",
-    "fast-xml-parser": "^5.10.1",
+    "fast-xml-parser": "^5.12.1",
     "framer-motion": "^12.23.2",
     "input-otp": "^1.4.2",
     "jszip": "^3.10.1",
     "lucide-react": "^0.525.0",
-    "next": "^16.3.5",
+    "next": "^16.4.5",
     "next-auth": "^4.24.11",
     "next-intl": "^4.3.4",
     "next-themes": "^0.4.6",
-    "openai": "^4.104.0",
+    "openai": "^6.49.0",
     "pdfkit": "^0.19.1",
     "react": "^19.0.0",
     "react-day-picker": "^9.8.0",
@@ -105,13 +105,13 @@
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "^3.0.3",
     "recharts": "^2.15.4",
-    "sharp": "^0.35.4",
+    "sharp": "^0.35.5",
     "sonner": "^2.0.6",
     "tailwind-merge": "^3.3.1",
     "tailwindcss-animate": "^1.0.7",
     "uuid": "^11.1.0",
     "vaul": "^1.1.2",
-    "zod": "^4.0.2",
+    "zod": "^4.6.6",
     "zustand": "^5.0.6"
   },
   "devDependencies": {
@@ -125,33 +125,42 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^4.6.0",
-    "@vitest/coverage-v8": "^3.2.4",
+    "@vitest/coverage-v8": "^4.1.11",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.3.5",
-    "jsdom": "^26.1.0",
+    "eslint-config-next": "^16.4.5",
+    "jsdom": "^27.4.0",
     "prisma": "^6.11.1",
     "tailwindcss": "^4",
     "tsx": "^4.20.3",
     "tw-animate-css": "^1.3.5",
     "typescript": "^5",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.11",
+    "vite": "^7.3.8"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "overrides": {
     "postcss": "^8.5.18",
-    "sharp": "^0.35.4",
-    "brace-expansion@5": "5.0.9",
+    "sharp": "^0.35.5",
+    "brace-expansion@5": "5.0.12",
     "nanoid@3": "3.3.18",
     "exceljs": {
-      "archiver": "^8.0.0",
+      "archiver": "5.3.2",
       "uuid": "^11.1.0",
-      "unzipper": {
-        "fstream": {
-          "rimraf": "^6.1.3"
-        }
-      }
-    }
+      "unzipper": "0.12.5"
+    },
+    "source-map-js": "^1.2.2",
+    "semver@7": "^7.8.6",
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.3",
+      "effect": "3.22.1"
+    },
+    "ws@8": "^8.23.0",
+    "cross-spawn@7": "7.1.1",
+    "brace-expansion@2": "2.1.7",
+    "brace-expansion@1": "1.1.21",
+    "js-yaml@4": "4.3.2",
+    "parse5@8": "^8.1.1"
   }
 }

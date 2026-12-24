@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import nextConfig from "../next.config";
 
 describe("next.config security headers", () => {
+  it("keeps local Excel processing external to avoid loading unused optional S3 adapters", () => {
+    expect(nextConfig.serverExternalPackages).toContain("exceljs");
+  });
+
   it("does not set Content-Security-Policy (delegated to proxy)", async () => {
     const headersFn = (nextConfig as NextConfig).headers;
     const headerGroups = headersFn ? await headersFn() : [];

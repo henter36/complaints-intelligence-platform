@@ -73,7 +73,7 @@ npm run build
 npm run audit:runtime
 ```
 
-Runtime high audit is expected to pass. Known exception: the full audit currently reports high findings in development tooling through `brace-expansion`/`minimatch` chains, and through `deepmerge-ts` (a transitive dependency of the `prisma` CLI's `@prisma/config`, with no fix available within the Prisma 6.x line — `prisma` is a devDependency, so `npm run audit:runtime` never sees it):
+Runtime high audit is a mandatory release gate. The full audit also checks development and operational tooling; any remaining findings must be assessed and tracked individually. Do not use `npm audit fix --force` or waive the runtime gate. See [dependency security notes](docs/dependency-security-cycle2.md) for the targeted compatibility overrides.
 
 ```bash
 npm audit --audit-level=high
