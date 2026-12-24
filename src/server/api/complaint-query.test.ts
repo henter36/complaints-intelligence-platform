@@ -15,23 +15,18 @@ describe("complaint query filters", () => {
     expect(buildComplaintWhereFromParams(params())).toEqual({ isDeleted: false });
   });
 
-  it("accepts a valid from date only", () => {
-    expect(buildComplaintWhereFromParams(params("from=2026-07-01")).complaintDate).toEqual({
-      gte: new Date("2026-07-01"),
-    });
-  });
-
-  it("accepts a valid to date only", () => {
-    expect(buildComplaintWhereFromParams(params("to=2026-07-31")).complaintDate).toEqual({
-      lt: new Date("2026-08-01T00:00:00.000Z"),
-    });
-  });
-
-  it("accepts a valid inclusive date range", () => {
-    expect(buildComplaintWhereFromParams(params("from=2026-07-01&to=2026-07-31")).complaintDate).toEqual({
+  it.each([
+    ["from=2026-07-01", { gte: new Date("2026-07-01") }],
+    ["to=2026-07-31", { lt: new Date("2026-08-01T00:00:00.000Z") }],
+    ["from=2026-07-01&to=2026-07-31", {
       gte: new Date("2026-07-01"),
       lt: new Date("2026-08-01T00:00:00.000Z"),
-    });
+    }],
+  ] as const)("accepts effective-date range %s", (value, bounds) => {
+    expect(buildComplaintWhereFromParams(params(value)).AND).toEqual([{ OR: [
+      { complaintDate: bounds },
+      { complaintDate: null, receivedAt: bounds },
+    ] }]);
   });
 
   it("builds all supported base filters together", () => {
@@ -43,10 +38,10 @@ describe("complaint query filters", () => {
       )
     ).toEqual({
       isDeleted: false,
-      complaintDate: {
-        gte: new Date("2026-07-01"),
-        lt: new Date("2026-08-01T00:00:00.000Z"),
-      },
+      AND: [{ OR: [
+        { complaintDate: { gte: new Date("2026-07-01"), lt: new Date("2026-08-01T00:00:00.000Z") } },
+        { complaintDate: null, receivedAt: { gte: new Date("2026-07-01"), lt: new Date("2026-08-01T00:00:00.000Z") } },
+      ] }],
       region: "riyadh",
       department: "er",
       classificationId: "cls-1",
@@ -126,12 +121,10 @@ describe("complaint query filters", () => {
     );
 
     expect(where.AND).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        complaintDate: {
-          gte: new Date("2026-07-01"),
-          lt: new Date("2026-08-01T00:00:00.000Z"),
-        },
-      }),
+      { OR: [
+        { complaintDate: { gte: new Date("2026-07-01"), lt: new Date("2026-08-01T00:00:00.000Z") } },
+        { complaintDate: null, receivedAt: { gte: new Date("2026-07-01"), lt: new Date("2026-08-01T00:00:00.000Z") } },
+      ] },
       {
         dueDate: { lt: new Date("2026-07-15T00:00:00Z") },
         status: { in: ["NEW", "OPEN", "IN_PROGRESS", "AWAITING_RESPONSE"] },
