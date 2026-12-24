@@ -220,7 +220,7 @@ type NameCandidate = { name: string; effectiveDate: string; complaintId: string 
 /** One person, ORG-WIDE — the unit of identity for this whole module. */
 type PersonGroup = {
   complainantIdentifier: string;
-  nameCandidates: NameCandidate[];
+  latestName: NameCandidate | null;
   /** Keyed by facility — this person's complaints, split out per facility they appeared at. */
   facilities: Map<string, FacilityMembership>;
 };
@@ -243,17 +243,15 @@ function byDateThenId(a: NameCandidate, b: NameCandidate): number {
   return a.complaintId.localeCompare(b.complaintId);
 }
 
-/**
- * The most-recently-seen non-empty name for this person, chosen by
- * `effectiveDate` (never by scan/insertion order — `findMany` does not
- * guarantee chronological rows) with a deterministic `complaintId`
- * tie-break for same-date candidates. Names are never merged/guessed
- * across conflicting values — the latest one simply wins.
- */
-function resolveComplainantName(candidates: readonly NameCandidate[]): string | null {
-  if (candidates.length === 0) return null;
-  const latest = [...candidates].sort(byDateThenId).at(-1)!;
-  return latest.name;
+/** Keep only the winning name while grouping. For equal date/id, the last
+ * scanned candidate wins, as in the previous stable sort. */
+function rememberLatestName(group: PersonGroup, record: RepeatDirectoryRecord): void {
+  const name = record.complainantName?.trim();
+  if (!name) return;
+  const candidate = { name, effectiveDate: record.effectiveDate, complaintId: record.complaintId };
+  if (!group.latestName || byDateThenId(candidate, group.latestName) >= 0) {
+    group.latestName = candidate;
+  }
 }
 
 function mergeTypeCounts(target: Map<string, TypeCountEntry>, source: ReadonlyMap<string, TypeCountEntry>): void {
@@ -300,11 +298,40 @@ function orgTypeCountsFull(group: PersonGroup): Map<string, TypeCountEntry> {
   return merged;
 }
 
+/** One scan, instead of sorting all dates and scanning them again by month.
+ * Keep the old locale comparator and stable first/last tie behaviour. */
+function summarizePersonDates(effectiveDates: readonly string[]) {
+  let first: string | undefined;
+  let last: string | undefined;
+  const monthCounts = new Map<string, number>();
+  for (const date of effectiveDates) {
+    if (first === undefined || date.localeCompare(first) < 0) first = date;
+    if (last === undefined || date.localeCompare(last) >= 0) last = date;
+    const month = monthKeyOf(date);
+    monthCounts.set(month, (monthCounts.get(month) ?? 0) + 1);
+  }
+  const lastComplaintDate = last ?? "";
+  return {
+    firstComplaintDate: first ?? "",
+    lastComplaintDate,
+    periodsPresent: monthCounts.size,
+    complaintsInMostRecentMonth: monthCounts.get(monthKeyOf(lastComplaintDate)) ?? 0,
+  };
+}
+
+function collectEvidenceIds(memberships: readonly FacilityMembership[]): string[] {
+  const ids: string[] = [];
+  for (const membership of memberships) {
+    ids.push(...membership.complaintIds.slice(0, MAX_EVIDENCE_IDS - ids.length));
+    if (ids.length === MAX_EVIDENCE_IDS) break;
+  }
+  return ids;
+}
+
 function buildPersonRow(group: PersonGroup, typeCountsFull: ReadonlyMap<string, TypeCountEntry>): RepeatPersonRow {
   const memberships = [...group.facilities.values()];
   const allEffectiveDates = memberships.flatMap((m) => m.effectiveDates);
-  const allComplaintIds = memberships.flatMap((m) => m.complaintIds);
-  const totalComplaints = allComplaintIds.length;
+  const totalComplaints = orgTotalComplaints(group);
 
   const rankedTypes = rankTypeCounts(typeCountsFull);
   const topComplaintTypes = rankedTypes.slice(0, MAX_TOP_TYPES);
@@ -312,13 +339,9 @@ function buildPersonRow(group: PersonGroup, typeCountsFull: ReadonlyMap<string, 
   const sameTypeRepeatCount = topType && topType.count >= 2 ? topType.count : 0;
   const distinctComplaintTypesCount = typeCountsFull.size;
 
-  const sortedDates = [...allEffectiveDates].sort((a, b) => a.localeCompare(b));
-  const periodsPresent = periodsSpannedBy(allEffectiveDates);
-  const firstComplaintDate = sortedDates[0] ?? "";
-  const lastComplaintDate = sortedDates.at(-1) ?? "";
+  const { firstComplaintDate, lastComplaintDate, periodsPresent, complaintsInMostRecentMonth } =
+    summarizePersonDates(allEffectiveDates);
   const concentrationShare = totalComplaints > 0 ? (topType?.count ?? 0) / totalComplaints : 0;
-  const mostRecentMonth = monthKeyOf(lastComplaintDate);
-  const complaintsInMostRecentMonth = allEffectiveDates.filter((d) => monthKeyOf(d) === mostRecentMonth).length;
   const recentActivityShare = totalComplaints > 0 ? complaintsInMostRecentMonth / totalComplaints : 0;
 
   const facilities: PersonFacilityMembership[] = memberships
@@ -329,7 +352,7 @@ function buildPersonRow(group: PersonGroup, typeCountsFull: ReadonlyMap<string, 
   return {
     complainantIdentifierMasked: maskComplainantIdentifier(group.complainantIdentifier),
     complainantIdentifierRaw: group.complainantIdentifier,
-    complainantName: resolveComplainantName(group.nameCandidates),
+    complainantName: group.latestName?.name ?? null,
     region: primary.region,
     facility: primary.facility,
     facilitiesCount: facilities.length,
@@ -344,7 +367,7 @@ function buildPersonRow(group: PersonGroup, typeCountsFull: ReadonlyMap<string, 
     spansMultiplePeriods: periodsPresent >= 2,
     recentActivity: periodsPresent >= 2 && recentActivityShare >= RECENT_ACTIVITY_SHARE_THRESHOLD,
     pattern: concentrationShare >= CONCENTRATION_SHARE_THRESHOLD ? "CONCENTRATED" : "DIVERSE",
-    complaintIds: allComplaintIds.slice(0, MAX_EVIDENCE_IDS),
+    complaintIds: collectEvidenceIds(memberships),
     drilldownFilters: { facility: primary.facility, region: primary.region },
   };
 }
@@ -430,21 +453,19 @@ function groupRecordsByPerson(
     totalDistinctPeriodsInScope.add(monthKeyOf(record.effectiveDate));
     if (!isEligible(record)) continue;
 
-    const region = displayRegionName(normalizeRegionName(record.region));
     const facility = record.facility.trim() || "غير محدد";
     const identifier = record.complainantIdentifier!;
     const { key: typeKey, label: typeLabel } = classificationOf(record);
 
     const person = personGroups.get(identifier) ?? {
       complainantIdentifier: identifier,
-      nameCandidates: [],
+      latestName: null,
       facilities: new Map<string, FacilityMembership>(),
     };
-    if (record.complainantName?.trim()) {
-      person.nameCandidates.push({ name: record.complainantName.trim(), effectiveDate: record.effectiveDate, complaintId: record.complaintId });
-    }
+    rememberLatestName(person, record);
     const membership = person.facilities.get(facility) ?? {
-      region,
+      // Only the first accepted row supplies the membership region.
+      region: displayRegionName(normalizeRegionName(record.region)),
       facility,
       complaintIds: [],
       effectiveDates: [],
@@ -476,19 +497,37 @@ function buildOrgRepeatedPeople(
   options: RepeatComplainantDirectoryOptions
 ): { people: RepeatPersonRow[]; orgTypeCountsByIdentifier: Map<string, Map<string, TypeCountEntry>> } {
   const orgTypeCountsByIdentifier = new Map<string, Map<string, TypeCountEntry>>();
-  const orgRepeatedGroups = allGroups.filter((g) => orgTotalComplaints(g) >= minComplaintsPerPerson);
-  let people = orgRepeatedGroups.map((group) => {
+  const people: RepeatPersonRow[] = [];
+  // Keep the previous >= comparison's fail-closed behavior for NaN options.
+  if (Number.isNaN(minComplaintsPerPerson)) return { people, orgTypeCountsByIdentifier };
+  for (const group of allGroups) {
+    if (orgTotalComplaints(group) < minComplaintsPerPerson) continue;
     const typeCountsFull = orgTypeCountsFull(group);
+    if (!orgTypesMeetThreshold(typeCountsFull, options)) continue;
     orgTypeCountsByIdentifier.set(group.complainantIdentifier, typeCountsFull);
-    return buildPersonRow(group, typeCountsFull);
-  });
-  people.sort((a, b) => b.totalComplaints - a.totalComplaints || a.complainantIdentifierMasked.localeCompare(b.complainantIdentifierMasked));
-  if (options.sameTypeOnly) people = people.filter((p) => p.sameTypeRepeatCount >= 2);
-  if (options.minDistinctTypes !== undefined) {
-    const minTypes = options.minDistinctTypes;
-    people = people.filter((p) => p.distinctComplaintTypesCount >= minTypes);
+    people.push(buildPersonRow(group, typeCountsFull));
   }
+  people.sort((a, b) => b.totalComplaints - a.totalComplaints || a.complainantIdentifierMasked.localeCompare(b.complainantIdentifierMasked));
   return { people, orgTypeCountsByIdentifier };
+}
+
+/** Apply the same row eligibility before constructing and sorting rejected rows. */
+function orgTypesMeetThreshold(
+  typeCounts: ReadonlyMap<string, TypeCountEntry>,
+  options: RepeatComplainantDirectoryOptions
+): boolean {
+  if (options.sameTypeOnly && (topFromTypeCounts(typeCounts)?.count ?? 0) < 2) return false;
+  return options.minDistinctTypes === undefined || typeCounts.size >= options.minDistinctTypes;
+}
+
+/** People-only consumers (page/search/detail) share the exact row engine without
+ * computing unused facility priorities, region tables or summary KPIs. */
+export function buildRepeatComplainantPeople(
+  records: readonly RepeatDirectoryRecord[],
+  options: RepeatComplainantDirectoryOptions = {}
+): RepeatPersonRow[] {
+  const { personGroups } = groupRecordsByPerson(records);
+  return buildOrgRepeatedPeople([...personGroups.values()], resolveMinComplaintsPerPerson(options), options).people;
 }
 
 /** Org-wide topComplaintType (KPI + conclusions): summed from each ORG-repeated person's FULL type distribution, never their capped `topComplaintTypes` (spec §3). */
@@ -692,9 +731,18 @@ export function buildRepeatComplainantDirectory(
   config: PatternAnalysisConfig = PATTERN_ANALYSIS_CONFIG,
   options: RepeatComplainantDirectoryOptions = {}
 ): RepeatComplainantDirectory {
-  const minComplaintsPerPerson = resolveMinComplaintsPerPerson(options);
+  return buildDirectoryFromGroups(records, totalComplaintsInScope, groupRecordsByPerson(records), config, options);
+}
 
-  const { personGroups, totalDistinctPeriodsInScope } = groupRecordsByPerson(records);
+function buildDirectoryFromGroups(
+  records: readonly RepeatDirectoryRecord[],
+  totalComplaintsInScope: number,
+  grouped: ReturnType<typeof groupRecordsByPerson>,
+  config: PatternAnalysisConfig,
+  options: RepeatComplainantDirectoryOptions
+): RepeatComplainantDirectory {
+  const minComplaintsPerPerson = resolveMinComplaintsPerPerson(options);
+  const { personGroups, totalDistinctPeriodsInScope } = grouped;
   const allGroups = [...personGroups.values()];
 
   const { people, orgTypeCountsByIdentifier } = buildOrgRepeatedPeople(allGroups, minComplaintsPerPerson, options);
@@ -762,16 +810,37 @@ export function buildFacilityScopedPeople(
   minComplaintsPerPerson: number,
   options: RepeatComplainantDirectoryOptions = {}
 ): Map<string, FacilityScopedPersonRow[]> {
-  const { personGroups } = groupRecordsByPerson(records);
+  return buildFacilityPeopleFromGroups(groupRecordsByPerson(records).personGroups.values(), minComplaintsPerPerson, options);
+}
+
+/** Bulk export shares the grouped records with the summary, avoiding an entire
+ * second grouping pass with exactly the same inputs. */
+export function buildRepeatComplainantExportDirectory(
+  records: readonly RepeatDirectoryRecord[],
+  totalComplaintsInScope: number,
+  options: RepeatComplainantDirectoryOptions = {}
+): { directory: RepeatComplainantDirectory; peopleByFacility: Map<string, FacilityScopedPersonRow[]> } {
+  const grouped = groupRecordsByPerson(records);
+  return {
+    directory: buildDirectoryFromGroups(records, totalComplaintsInScope, grouped, PATTERN_ANALYSIS_CONFIG, options),
+    peopleByFacility: buildFacilityPeopleFromGroups(grouped.personGroups.values(), resolveMinComplaintsPerPerson(options), options),
+  };
+}
+
+function buildFacilityPeopleFromGroups(
+  groups: Iterable<PersonGroup>,
+  minComplaintsPerPerson: number,
+  options: RepeatComplainantDirectoryOptions
+): Map<string, FacilityScopedPersonRow[]> {
   const byFacility = new Map<string, FacilityScopedPersonRow[]>();
 
-  for (const group of personGroups.values()) {
+  for (const group of groups) {
     const orgFacilitiesCount = group.facilities.size;
     for (const [facility, membership] of group.facilities) {
       if (!facilityMembershipMeetsThreshold(membership, minComplaintsPerPerson, options)) continue;
       const singleFacilityGroup: PersonGroup = {
         complainantIdentifier: group.complainantIdentifier,
-        nameCandidates: group.nameCandidates,
+        latestName: group.latestName,
         facilities: new Map([[facility, membership]]),
       };
       const row: FacilityScopedPersonRow = {
