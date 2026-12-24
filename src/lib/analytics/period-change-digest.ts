@@ -12,6 +12,7 @@ export type PatternSnapshot = {
   key: string;
   facility: string;
   classificationLabel: string;
+  classificationId?: string | null;
   pattern: TrendPattern;
   priorityBand: PriorityBand;
 };
@@ -36,8 +37,15 @@ export type WorsenedProblem = {
   key: string;
   facility: string;
   classificationLabel: string;
+  classificationId?: string | null;
   from: PriorityBand;
   to: PriorityBand;
+};
+
+export type PatternSpreadSnapshot = {
+  classificationId: string | null;
+  classificationLabel: string;
+  facilities: string[];
 };
 
 export type PeriodChangeDigest = {
@@ -45,9 +53,13 @@ export type PeriodChangeDigest = {
   continuingProblems: PatternSnapshot[];
   worsenedProblems: WorsenedProblem[];
   relapsedProblems: PatternSnapshot[];
+  /** Newly sustained improvement, for the change digest only. */
   improvedFacilities: PatternSnapshot[];
+  /** All current sustained improvements, including those continuing from the prior window. */
+  sustainedImprovements?: PatternSnapshot[];
   exitedPriorityList: PatternSnapshot[];
   newlySpreadingClassifications: string[];
+  newlySpreadingDetails?: PatternSpreadSnapshot[];
 };
 
 const BAND_RANK: Record<PriorityBand, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
@@ -59,8 +71,8 @@ function isFlagged(snapshot: PatternSnapshot): boolean {
 export function buildPeriodChangeDigest(
   current: readonly PatternSnapshot[],
   previous: readonly PatternSnapshot[],
-  currentSpreadingClassifications: readonly string[] = [],
-  previousSpreadingClassifications: readonly string[] = []
+  currentSpreadingClassifications: readonly (string | PatternSpreadSnapshot)[] = [],
+  previousSpreadingClassifications: readonly (string | PatternSpreadSnapshot)[] = []
 ): PeriodChangeDigest {
   const previousByKey = new Map(previous.map((s) => [s.key, s]));
   const currentByKey = new Map(current.map((s) => [s.key, s]));
@@ -75,6 +87,7 @@ export function buildPeriodChangeDigest(
     if (!isFlagged(snapshot)) continue;
     const prior = previousByKey.get(snapshot.key);
 
+    if (prior?.pattern === "INSUFFICIENT_DATA") continue;
     if (!prior || !isFlagged(prior)) {
       newProblems.push(snapshot);
     } else {
@@ -84,6 +97,7 @@ export function buildPeriodChangeDigest(
           key: snapshot.key,
           facility: snapshot.facility,
           classificationLabel: snapshot.classificationLabel,
+          classificationId: snapshot.classificationId,
           from: prior.priorityBand,
           to: snapshot.priorityBand,
         });
@@ -99,17 +113,24 @@ export function buildPeriodChangeDigest(
   for (const prior of previous) {
     if (!isFlagged(prior)) continue;
     const now = currentByKey.get(prior.key);
-    if (!now || !isFlagged(now)) {
+    if (!now || (now.pattern !== "INSUFFICIENT_DATA" && !isFlagged(now))) {
       exitedPriorityList.push(now ?? prior);
-    }
-    if (now && now.pattern === "SUSTAINED_IMPROVEMENT" && prior.pattern !== "SUSTAINED_IMPROVEMENT") {
-      improvedFacilities.push(now);
     }
   }
 
-  const newlySpreadingClassifications = currentSpreadingClassifications.filter(
-    (label) => !previousSpreadingClassifications.includes(label)
+  const sustainedImprovements = current.filter((snapshot) => snapshot.pattern === "SUSTAINED_IMPROVEMENT");
+  improvedFacilities.push(...sustainedImprovements.filter((snapshot) => {
+    const prior = previousByKey.get(snapshot.key);
+    return prior !== undefined && prior.pattern !== "SUSTAINED_IMPROVEMENT" && prior.pattern !== "INSUFFICIENT_DATA";
+  }));
+  const spreadKey = (item: string | PatternSpreadSnapshot) =>
+    typeof item === "string" ? item : item.classificationId ?? item.classificationLabel;
+  const previousSpreadKeys = new Set(previousSpreadingClassifications.map(spreadKey));
+  const newlySpreading = currentSpreadingClassifications.filter((item) => !previousSpreadKeys.has(spreadKey(item)));
+  const newlySpreadingClassifications = newlySpreading.map((item) =>
+    typeof item === "string" ? item : item.classificationLabel
   );
+  const newlySpreadingDetails = newlySpreading.filter((item): item is PatternSpreadSnapshot => typeof item !== "string");
 
   return {
     newProblems,
@@ -117,7 +138,15 @@ export function buildPeriodChangeDigest(
     worsenedProblems,
     relapsedProblems,
     improvedFacilities,
+    sustainedImprovements,
     exitedPriorityList,
     newlySpreadingClassifications,
+    newlySpreadingDetails,
   };
+}
+
+/** The digest's newly improved cases and continuing cases must not double-count. */
+export function continuingSustainedImprovements(digest: PeriodChangeDigest): PatternSnapshot[] {
+  const newKeys = new Set(digest.improvedFacilities.map((snapshot) => snapshot.key));
+  return (digest.sustainedImprovements ?? []).filter((snapshot) => !newKeys.has(snapshot.key));
 }

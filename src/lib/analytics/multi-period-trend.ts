@@ -201,11 +201,15 @@ export function classifyTrend(
     return finalize("ESCALATING", periodsConsidered, occurrencesAboveThreshold, periodsConsidered, changeRate, null, periodUnitLabel);
   }
 
+  // The trailing decline has its own baseline. The window-wide rate remains
+  // useful context, but may be zero/null even after a substantial decline.
+  const declineStart = values[values.length - decliningStreak];
+  const declineRate = declineStart === undefined ? null : overallChange(declineStart, current).changeRate;
   // 4. SUSTAINED_IMPROVEMENT — a real, multi-period decline (never a single-period drop).
   if (
     decliningSteps >= config.minSustainedImprovementPeriods &&
-    changeRate !== null &&
-    changeRate <= -config.improvementDropPercent
+    declineRate !== null &&
+    declineRate <= -config.improvementDropPercent
   ) {
     return finalize("SUSTAINED_IMPROVEMENT", decliningStreak, occurrencesAboveThreshold, periodsConsidered, changeRate, null, periodUnitLabel);
   }

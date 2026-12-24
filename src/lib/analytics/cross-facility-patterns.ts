@@ -14,12 +14,15 @@ function roundTenth(value: number): number {
 export type FacilityClassificationChange = {
   facility: string;
   classificationLabel: string;
+  classificationId?: string;
   currentCount: number;
   previousCount: number;
 };
 
 export type CrossFacilitySpreadResult = {
   classificationLabel: string;
+  classificationId?: string;
+  affectedFacilities: string[];
   affectedFacilityCount: number;
   totalComplaints: number;
   changeFromPrevious: number;
@@ -35,13 +38,14 @@ export function detectCrossFacilitySpread(
 ): CrossFacilitySpreadResult[] {
   const byClassification = new Map<string, FacilityClassificationChange[]>();
   for (const change of changes) {
-    const list = byClassification.get(change.classificationLabel) ?? [];
+    const key = change.classificationId ?? change.classificationLabel;
+    const list = byClassification.get(key) ?? [];
     list.push(change);
-    byClassification.set(change.classificationLabel, list);
+    byClassification.set(key, list);
   }
 
   const results: CrossFacilitySpreadResult[] = [];
-  for (const [classificationLabel, facilityChanges] of byClassification) {
+  for (const facilityChanges of byClassification.values()) {
     const affected = facilityChanges.filter((c) => {
       if (c.currentCount < config.minComplaintsForSignal) return false;
       const evaluation = evaluateComparison(c.currentCount, c.previousCount, true);
@@ -55,7 +59,9 @@ export function detectCrossFacilitySpread(
     const overall = evaluateComparison(totalComplaints, totalPrevious, true);
 
     results.push({
-      classificationLabel,
+      classificationLabel: facilityChanges[0].classificationLabel,
+      classificationId: facilityChanges[0].classificationId,
+      affectedFacilities: affected.map((change) => change.facility),
       affectedFacilityCount: affected.length,
       totalComplaints,
       changeFromPrevious: overall.difference ?? totalComplaints - totalPrevious,

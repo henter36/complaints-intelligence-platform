@@ -556,6 +556,7 @@ export function buildFacilitiesNeedingFollowUp(
 ): FacilityFollowUpRow[] {
   const byFacilityFindings = new Map<string, AnalyticalFinding[]>();
   for (const finding of findings) {
+    if (finding.type === "SUSTAINED_IMPROVEMENT" || finding.type === "DATA_QUALITY") continue;
     const facility = facilityOfFinding(finding);
     if (!facility) continue;
     const list = byFacilityFindings.get(facility) ?? [];
@@ -954,14 +955,14 @@ function compareSustainedImprovementRows(a: SustainedImprovementRow, b: Sustaine
  * "sustained improvement" heading — the "أبرز حالات التحسن المستدام" table
  * AND the "تحسن مستدام" executive conclusion's facility/classification list
  * are both built from this function's output (spec review item 2/15).
- * `periodChangeDigest.improvedFacilities` (never `bestPracticeCandidates` —
+ * `periodChangeDigest.sustainedImprovements` (never `bestPracticeCandidates` —
  * a stricter, gated SUBSET; using that as this table's source was the root
  * cause of the table and the conclusion naming different sites under the
  * same heading) is enriched with the matching SUSTAINED_IMPROVEMENT
  * finding's real numbers (startValue/currentValue/decrease/streakPeriods),
  * joined by the identical buildPatternSnapshotKey identity PatternSnapshot.key
  * already carries — the digest and the findings engine run over the SAME
- * series/config, so every improvedFacilities entry should always have a
+ * series/config, so every sustainedImprovements entry should always have a
  * matching finding; a snapshot with no match is skipped rather than shown
  * with fabricated numbers.
  *
@@ -1045,7 +1046,7 @@ export function selectDiverseSustainedImprovementRows(
  * Priority 3 — the most important sustained improvement. Takes the SAME
  * ranked `SustainedImprovementRow[]` the page-4 table renders (built by
  * {@link buildSustainedImprovementRows}) — never re-derives its own facility
- * list, count, or order directly from periodChangeDigest.improvedFacilities
+ * list, count, or order directly from periodChangeDigest.sustainedImprovements
  * (spec review item 7/15): doing so independently is exactly what let the
  * conclusion and the table name different sites under the same "sustained
  * improvement" heading. Names real sites and classifications (spec review)
@@ -1262,10 +1263,18 @@ export function buildExecutiveConclusions(input: {
   hasPreviousPeriod: boolean;
 }): ExecutiveConclusionRow[] {
   const sustainedImprovementRows = buildSustainedImprovementRows(
-    input.periodChangeDigest?.improvedFacilities ?? [],
+    input.periodChangeDigest?.sustainedImprovements ?? input.periodChangeDigest?.improvedFacilities ?? [],
     input.patternFindings
   );
+  const coverageWarnings = input.patternFindings.filter((finding) =>
+    finding.type === "DATA_QUALITY" && finding.supportingMetrics.coverageUnverified === true
+  );
+  const coverageConclusion = coverageWarnings.length > 0 ? {
+    title: "تحقق من اكتمال البيانات",
+    text: "توجد مواقع وفترات دون سجلات ضمن نطاق القياس؛ لم يُعتمد انخفاض الشكاوى فيها تحسناً مؤكداً.",
+  } : null;
   const candidates = [
+    coverageConclusion,
     buildTopVolumeConclusion(input.topClassifications, input.currentPeriodTotal, input.patternFindings),
     buildEmergingOrRelapseConclusion(input.periodChangeDigest),
     buildSustainedImprovementConclusion(sustainedImprovementRows),
@@ -1868,6 +1877,7 @@ async function buildExecutiveBriefDataWithSnapshot(
   snapshotData: ExecutiveReportSnapshotData;
   /** Uncapped classification findings for the operational-practices selector only — deliberately kept OFF `briefData.patternAnalysis` so it can never leak into a preview/run API response that serializes `briefData` wholesale. */
   operationalPracticeFindings: AnalyticalFinding[];
+  allPatternFindings: AnalyticalFinding[];
 }> {
   const hasPrevious = comparison.previousPeriod !== null;
 
@@ -1891,6 +1901,7 @@ async function buildExecutiveBriefDataWithSnapshot(
       facility: filters.facility ?? null,
       region: filters.region ?? null,
       classificationId: filters.classificationId ?? null,
+      recordFilters: { department: filters.department, categoryId: filters.categoryId, priority: filters.priority, severity: filters.severity, channel: filters.channel, status: filters.status },
     }),
   ]);
   // Split immediately: `patternAnalysisForDisplay` is what ends up on
@@ -1898,7 +1909,8 @@ async function buildExecutiveBriefDataWithSnapshot(
   // ExecutiveBriefV2Data, which a preview/run API response can serialize
   // directly) — `operationalPracticeFindings` stays a sibling value the
   // caller can use for topic selection without it ever being exposed.
-  const { operationalPracticeFindings: rawOperationalPracticeFindings, ...patternAnalysisForDisplay } = patternAnalysis;
+  const { operationalPracticeFindings: rawOperationalPracticeFindings, allFindings, ...patternAnalysisForDisplay } = patternAnalysis;
+  const allPatternFindings = allFindings ?? patternAnalysis.findings;
   const operationalPracticeFindings = rawOperationalPracticeFindings ?? [];
 
   const periodMetrics = toExecutivePeriodMetrics(snapshotData);
@@ -1967,7 +1979,7 @@ async function buildExecutiveBriefDataWithSnapshot(
     patternAnalysis: patternAnalysisForDisplay,
   };
 
-  return { briefData, snapshotData, operationalPracticeFindings };
+  return { briefData, snapshotData, operationalPracticeFindings, allPatternFindings };
 }
 
 export async function buildExecutiveBriefData(
@@ -2516,7 +2528,7 @@ function computeClassificationAffectedFacilityCounts(
 ): Record<string, number> {
   const byClassification = new Map<string, Set<string>>();
   for (const finding of findings) {
-    if (finding.entityType !== "CLASSIFICATION") continue;
+    if (finding.entityType !== "CLASSIFICATION" || finding.type === "DATA_QUALITY" || finding.type === "SUSTAINED_IMPROVEMENT") continue;
     const facility = facilityOfFinding(finding);
     if (!facility) continue;
     const key = classificationKey(finding.entityId);
@@ -2553,14 +2565,14 @@ export async function buildExecutiveBriefV2Data(
    */
   recentPracticeIds: readonly string[] = []
 ): Promise<ExecutiveBriefV2Data> {
-  const [{ briefData, operationalPracticeFindings }, allTimeTotal, monthlyStockFlow] = await Promise.all([
+  const [{ briefData, operationalPracticeFindings, allPatternFindings }, allTimeTotal, monthlyStockFlow] = await Promise.all([
     buildExecutiveBriefDataWithSnapshot(filters, result, comparison, previousResult, now),
     fetchAllTimeTotal(filters, now),
     buildMonthlyStockFlow(filters, comparison, now),
   ]);
 
   const classificationOpenLate = toClassificationOpenLate(briefData.classificationSnapshotAtEnd ?? []);
-  const patternFindings = briefData.patternAnalysis?.findings ?? [];
+  const patternFindings = allPatternFindings;
   // operationalPracticeFindings comes from the Promise.all destructure above
   // (a sibling of briefData, never a property ON it) — uncapped
   // CLASSIFICATION-scoped findings, already filtered to this report's own
@@ -2590,7 +2602,7 @@ export async function buildExecutiveBriefV2Data(
   // stricter, gated SUBSET) — so the table and the conclusion can never
   // name different sites under the same heading.
   const sustainedImprovements = buildSustainedImprovementRows(
-    briefData.patternAnalysis?.periodChangeDigest?.improvedFacilities ?? [],
+    briefData.patternAnalysis?.periodChangeDigest?.sustainedImprovements ?? briefData.patternAnalysis?.periodChangeDigest?.improvedFacilities ?? [],
     patternFindings
   );
   const classificationTrends = buildClassificationTrendRows(patternFindings);
@@ -2599,7 +2611,7 @@ export async function buildExecutiveBriefV2Data(
   // "ممارسات تشغيلية مقترحة" (spec-governed operational-practices section):
   // the topic-ranking selector needs the FULL, uncapped facility×
   // classification trend set (operationalPracticeFindings), not the
-  // display-capped `patternFindings` the page-4 table uses — otherwise a
+  // display-capped API findings — otherwise a
   // real chronic classification ranked just outside MAX_FINDINGS_PER_TYPE
   // could never be considered for a recommendation at all, regardless of
   // Number.POSITIVE_INFINITY here (that only removed THIS function's own
