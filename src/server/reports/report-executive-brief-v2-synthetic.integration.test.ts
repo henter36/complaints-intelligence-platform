@@ -111,7 +111,12 @@ describe("PRINT_EXECUTIVE_BRIEF_V2 synthetic SQLite end-to-end", () => {
     const brief = briefData();
     const rising = brief.facilitiesNeedingFollowUp?.find((row) => row.facility === FIXTURES[1].facility);
     expect(rising).toMatchObject({ totalComplaints: 30, repeatComplainants: 5, spreadComplainants: 5, spreadComplaints: 30 });
-    expect(rising!.repeatComplaints).toBeGreaterThan(30);
+    // Exactly the six latest periods: 14 + 17 + 20 + 23 + 26 + 30.
+    expect(rising).toMatchObject({
+      repeatComplaints: 130,
+      repeatTopic: { label: FIXTURES[1].topic, complainants: 5, complaints: 130 },
+      spreadTopicLabel: FIXTURES[1].topic,
+    });
     expect(brief.sustainedImprovements).toEqual(expect.arrayContaining([
       expect.objectContaining({ facility: FIXTURES[0].facility, startValue: 22, currentValue: 4, decrease: 18 }),
     ]));
@@ -131,4 +136,52 @@ describe("PRINT_EXECUTIVE_BRIEF_V2 synthetic SQLite end-to-end", () => {
       expect(result.warnings.some((warning) => warning.includes("عدد صفحات التقرير"))).toBe(false);
     }
   }, 60_000);
+
+  it("reconciles distinct topic counts, facility-wide repeat counts, and current-period spread against a multi-topic SQLite fixture", async () => {
+    const client = holder.client!;
+    const category = await client.category.create({ data: { nameAr: "فئة أدلة اصطناعية", nameEn: "Synthetic evidence", isActive: true } });
+    const names = ["متابعة المعاملات التجريبية", "الاتصال التجريبي", "الإعاشة التجريبية الجديدة", "طلبات تاريخية تجريبية"];
+    const topics = await Promise.all(names.map((nameAr) => client.classification.create({
+      data: { categoryId: category.id, nameAr, nameEn: nameAr, isActive: true },
+    })));
+    const facility = "سجن اختبار الأدلة";
+    const region = "منطقة نجران";
+    const makeRow = (topic: number, period: number, person: string | null, index: string, isPotentialDuplicate = false) => ({
+      externalId: `EVIDENCE-${index}`,
+      subject: names[topic], region, facility,
+      facilityNormalizedName: normalizeFacilityName(facility),
+      categoryId: category.id, classificationId: topics[topic].id,
+      complainantIdentifier: person, complainantName: "اسم اصطناعي",
+      receivedAt: new Date(CURRENT_START + period * 8 * DAY),
+      status: ComplaintStatus.OPEN, isPotentialDuplicate,
+    });
+    await client.complaint.createMany({ data: [
+      ...[-5, -4, -3, -2].flatMap((period) => [
+        makeRow(0, period, "repeat-a", `a-${period}`),
+        makeRow(0, period, "repeat-b", `b-${period}`),
+      ]),
+      makeRow(0, -6, "repeat-a", "baseline"), // comparison-only period
+      makeRow(1, -2, "repeat-a", "secondary-1"),
+      makeRow(1, -1, "repeat-a", "secondary-2"),
+      ...Array.from({ length: 7 }, (_, index) => makeRow(2, 0, `current-${index % 5}`, `spread-${index}`)),
+      makeRow(2, 0, "duplicate-person", "duplicate", true),
+      makeRow(2, 0, null, "missing"),
+      ...Array.from({ length: 10 }, (_, index) => makeRow(3, -1, `old-${index}`, `old-${index}`)),
+    ] });
+    const scoped = await buildReportData({ ...REQUEST, filters: { ...REQUEST.filters, region } }, "run", NOW);
+    const brief = briefData(scoped);
+    const row = brief.facilitiesNeedingFollowUp?.find((item) => item.facility === facility);
+    expect(row).toMatchObject({
+      totalComplaints: 8, repeatComplainants: 2, repeatComplaints: 10,
+      repeatTopic: { label: names[0], complainants: 2, complaints: 8 },
+      spreadTopicLabel: names[2], spreadComplainants: 5, spreadComplaints: 7,
+    });
+    // The raw inflow includes the flagged technical duplicate; the pattern
+    // table excludes it, but includes the unidentified complaint in its total.
+    expect(scoped.comparisonData?.currentTotal).toBe(9);
+    expect(brief.patternAnalysis?.periods.slice(1)).toHaveLength(6);
+    const rendered = await renderExecutiveBriefV2Pdf(scoped);
+    expect(rendered.buffer.toString("binary").match(/\/Type\s*\/Page\s*\/Parent/g) ?? []).toHaveLength(4);
+  }, 60_000);
+
 });

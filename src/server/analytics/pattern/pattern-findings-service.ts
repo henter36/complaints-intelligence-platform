@@ -687,6 +687,7 @@ function appendRepeatFindings(ctx: WindowContext, findings: AnalyticalFinding[])
 function appendRepeatSummaries(ctx: WindowContext, repeatSummaries: ReturnType<typeof detectRepeatComplainants>, findings: AnalyticalFinding[]) {
   const { series, config, windowStartIndex, filters, detectedAt } = ctx;
   for (const summary of repeatSummaries) {
+    const topTopic = summary.topTopics[0];
     findings.push(
       buildFinding({
         id: `repeat_complainant:${summary.facility}:${filters.from ?? ""}`,
@@ -706,6 +707,10 @@ function appendRepeatSummaries(ctx: WindowContext, repeatSummaries: ReturnType<t
         supportingMetrics: {
           repeatComplainantCount: summary.repeatComplainantCount,
           totalRepeatedComplaints: summary.totalRepeatedComplaints,
+          topRepeatTopicLabel: topTopic?.label ?? null,
+          topRepeatTopicIsClassified: topTopic?.topicKey.startsWith("c:") ?? false,
+          topRepeatTopicComplaintCount: topTopic?.count ?? null,
+          topRepeatTopicComplainantCount: topTopic?.distinctComplainants ?? null,
           repeatSharePercent: summary.repeatSharePercent,
           maxComplaintsBySinglePerson: summary.maxComplaintsBySinglePerson,
           maxPeriodsSpanned: summary.maxPeriodsSpanned,
@@ -738,7 +743,7 @@ function appendMassComplaintFindings(ctx: WindowContext, massComplaints: ReturnT
     if (mass.periodIndex !== currentIdx) continue;
     findings.push(
       buildFinding({
-        id: `mass_complaint:${mass.facility}:${mass.topicLabel}:${filters.from ?? ""}`,
+        id: `mass_complaint:${mass.facility}:${mass.topicKey}:${filters.from ?? ""}`,
         type: "MASS_COMPLAINT",
         entityType: "FACILITY",
         entityId: null,
@@ -753,6 +758,9 @@ function appendMassComplaintFindings(ctx: WindowContext, massComplaints: ReturnT
         detectionSource: "QUANTITATIVE",
         explanation: `تقدّم ${mass.distinctComplainants} من أصحاب الشكاوى المختلفين بشكوى حول "${mass.topicLabel}" في ${mass.facility} خلال الفترة الحالية (إجمالي ${mass.totalComplaints} شكوى).`,
         supportingMetrics: {
+          topicLabel: mass.topicLabel,
+          topicKey: mass.topicKey,
+          topicIsClassified: mass.topicKey.startsWith("c:"),
           distinctComplainants: mass.distinctComplainants,
           totalComplaints: mass.totalComplaints,
           previousPeriodDistinctComplainants: mass.previousPeriodDistinctComplainants,

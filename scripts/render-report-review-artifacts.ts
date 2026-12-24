@@ -216,7 +216,9 @@ const v2BriefData: ExecutiveBriefV2Data = {
     {
       facility: "سجن نشط ذو شكاوى", totalComplaints: 22, isHistoricalOnly: false, topIssueLabel: "الرعاية الصحية",
       patternLabel: "استمرار مرتفع", streakPeriods: 4,
-      repeatComplainants: 8, repeatComplaints: 21, spreadComplainants: null, spreadComplaints: null,
+      repeatComplainants: 8, repeatComplaints: 21,
+      repeatTopic: { label: "متابعة المعاملات وطلبات الإفراج", complainants: 5, complaints: 13 },
+      spreadTopicLabel: "الإعاشة", spreadComplainants: 6, spreadComplaints: 8,
       priorityBand: "مرتفعة", priorityScore: 78, isChronic: true, distinctComplainantsForRanking: 8,
     },
   ],

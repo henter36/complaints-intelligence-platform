@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
 import type { ReportType } from "@prisma/client";
+import { buildPeriodChangeDigest } from "@/lib/analytics/period-change-digest";
 import type { ExecutiveBriefV2Data, ReportData } from "./report-data-service";
 import { isExecutiveBriefV2Data } from "./report-data-service";
 import {
@@ -697,22 +698,55 @@ describe("V2 page 4 — classification trends replace classification changes (sp
 describe("V2 follow-up evidence cells", () => {
   it("renders both numeric evidence measures without ellipses, distinguishes their periods, and keeps the four-page invariant", async () => {
     const source = makeV2Brief().facilitiesNeedingFollowUp![0];
-    const { rendered, joined, result } = await captureRenderedPdfText(makeV2Report({
+    const { rendered, result } = await captureRenderedPdfText(makeV2Report({
       briefData: makeV2Brief({ facilitiesNeedingFollowUp: [{
         ...source,
         topIssueLabel: "—",
         repeatComplainants: 12345,
         repeatComplaints: 67890,
+        repeatTopic: { label: "الاتصال", complainants: 123, complaints: 456 },
+        spreadTopicLabel: "الإعاشة",
         spreadComplainants: 1234,
         spreadComplaints: 5678,
       }] }),
     }));
-    for (const value of ["التكرار", "الانتشار", "الأشخاص: 12,345", "الشكاوى: 67,890", "الأشخاص: 1,234", "الشكاوى: 5,678", "تكرار وانتشار"]) {
+    for (const value of ["التكرار حسب التصنيف", "الانتشار حسب التصنيف", "الاتصال", "الإعاشة", "الأشخاص: 123", "الشكاوى: 456", "إجمالي السجن:", "الأشخاص: 12,345", "الشكاوى: 67,890", "الأشخاص: 1,234", "الشكاوى: 5,678", "تكرار وانتشار"]) {
       expect(rendered).toContain(preparePdfText(value));
     }
-    expect(joined).toContain(preparePdfText("التكرار عبر فترات القياس، والانتشار لموضوع واحد في الفترة الحالية. قد يتزامن التحسن في تصنيف مع استمرار رصد التكرار عبر الفترات."));
+    expect(rendered.join(" ")).toContain(preparePdfText("التكرار عبر فترات القياس:"));
     expect(countPageObjects(result.buffer)).toBe(4);
   });
+  it("does not duplicate identical facility totals and explains analytical exclusions", async () => {
+    const source = makeV2Brief().facilitiesNeedingFollowUp![0];
+    const { rendered, result } = await captureRenderedPdfText(makeV2Report({
+      briefData: makeV2Brief({ facilitiesNeedingFollowUp: [{
+        ...source,
+        repeatTopic: { label: "الاتصال", complainants: 8, complaints: 21 },
+      }] }),
+    }));
+    expect(rendered).toContain(preparePdfText("يمثل كامل تكرار السجن"));
+    expect(rendered.filter((line) => line === preparePdfText("الأشخاص: 8"))).toHaveLength(1);
+    expect(rendered.join(" ")).toContain(preparePdfText("المكررات"));
+    expect(rendered.join(" ")).toContain(preparePdfText("التقنية"));
+    expect(countPageObjects(result.buffer)).toBe(4);
+  });
+
+  it("prints the exact six-period repeat window without the extra comparison baseline", async () => {
+    const periods = Array.from({ length: 7 }, (_, i) => ({
+      from: `2026-0${i + 1}-01`, to: `2026-0${i + 1}-28`,
+    }));
+    const { rendered, result } = await captureRenderedPdfText(makeV2Report({
+      briefData: makeV2Brief({ patternAnalysis: {
+        periods, findings: [], periodChangeDigest: buildPeriodChangeDigest([], []), facilityCurrentPeriodTotals: {},
+      } }),
+    }));
+    const text = rendered.join(" ");
+    expect(text).toContain(preparePdfText("2026-02-01"));
+    expect(text).toContain(preparePdfText("2026-07-28"));
+    expect(text).not.toContain(preparePdfText("2026-01-01"));
+    expect(countPageObjects(result.buffer)).toBe(4);
+  });
+
   it("keeps alternating and following rows in the primary ink color", async () => {
     const source = makeV2Brief().facilitiesNeedingFollowUp![0];
     const facilities = ["سجن اختبار أول", "سجن اختبار ثان", "سجن اختبار ثالث"];

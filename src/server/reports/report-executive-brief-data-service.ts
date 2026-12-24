@@ -534,6 +534,22 @@ function compareFacilityFollowUpRows(a: FacilityFollowUpRow, b: FacilityFollowUp
   );
 }
 
+/** An unclassified subject is a fallback topic, not a verified classification. */
+function evidenceTopicLabel(label: unknown, isClassified: unknown): string | undefined {
+  if (typeof label !== "string" || !label.trim()) return undefined;
+  return isClassified === false ? `موضوع غير مصنف: ${label}` : label;
+}
+
+function repeatTopicEvidence(finding: AnalyticalFinding | undefined): FacilityFollowUpRow["repeatTopic"] {
+  const metrics = finding?.supportingMetrics;
+  if (!metrics) return undefined;
+  const label = evidenceTopicLabel(metrics.topRepeatTopicLabel, metrics.topRepeatTopicIsClassified);
+  const complaints = metrics.topRepeatTopicComplaintCount;
+  const complainants = metrics.topRepeatTopicComplainantCount;
+  if (!label || typeof complaints !== "number" || typeof complainants !== "number") return undefined;
+  return { label, complaints, complainants };
+}
+
 /**
  * "السجون الأكثر حاجة للمتابعة" (spec §1/§3/§10/§11): facilities ranked by
  * the highest priorityScore among ALL their findings (classification-level
@@ -574,9 +590,10 @@ export function buildFacilitiesNeedingFollowUp(
 
     const repeatFinding = facilityFindings.find((f) => f.type === "REPEAT_COMPLAINANT");
     const massFindings = facilityFindings.filter((f) => f.type === "MASS_COMPLAINT");
-    const massFinding = massFindings.length > 0
-      ? massFindings.reduce((best, f) => (f.currentValue > best.currentValue ? f : best))
-      : undefined;
+    // The existing primary criterion is complaint volume; break ties consistently.
+    const massFinding = massFindings.toSorted((a, b) => b.currentValue - a.currentValue
+      || Number(b.supportingMetrics.distinctComplainants ?? 0) - Number(a.supportingMetrics.distinctComplainants ?? 0)
+      || a.id.localeCompare(b.id))[0];
 
     const repeatComplainants =
       typeof repeatFinding?.supportingMetrics.repeatComplainantCount === "number"
@@ -622,6 +639,8 @@ export function buildFacilitiesNeedingFollowUp(
           : null,
       repeatComplainants,
       repeatComplaints,
+      repeatTopic: repeatTopicEvidence(repeatFinding),
+      spreadTopicLabel: evidenceTopicLabel(massFinding?.supportingMetrics.topicLabel, massFinding?.supportingMetrics.topicIsClassified),
       spreadComplainants,
       spreadComplaints,
       priorityBand: priorityBandLabel(priorityScore),

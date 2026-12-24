@@ -34,6 +34,28 @@ describe("detectRepeatComplainants", () => {
     expect(summaries[0].maxPeriodsSpanned).toBe(3);
   });
 
+  it("counts leading topics independently of the facility total and of duplicate display labels", () => {
+    const entries = [
+      // The same person repeats in both classifications; count them once per topic and once for the facility.
+      record({ complaintId: "a1", periodIndex: 0 }),
+      record({ complaintId: "a2", periodIndex: 1 }),
+      record({ complaintId: "a3", periodIndex: 2 }),
+      record({ complaintId: "a4", periodIndex: 0, complainantIdentifier: "id-2" }),
+      record({ complaintId: "a5", periodIndex: 1, complainantIdentifier: "id-2" }),
+      record({ complaintId: "b1", classificationId: "class-2", periodIndex: 0 }),
+      record({ complaintId: "b2", classificationId: "class-2", periodIndex: 1 }),
+      record({ complaintId: "single", periodIndex: 2, complainantIdentifier: "id-3" }),
+      record({ complaintId: "duplicate", periodIndex: 2, isPotentialDuplicate: true }),
+      record({ complaintId: "missing", periodIndex: 2, complainantIdentifier: null }),
+    ];
+    const [summary] = detectRepeatComplainants(entries, new Map([["سجن أ", 10]]));
+    expect(summary).toMatchObject({ repeatComplainantCount: 2, totalRepeatedComplaints: 7 });
+    expect(summary.topTopics).toEqual([
+      { topicKey: "c:class-1", label: "التغذية", count: 5, distinctComplainants: 2 },
+      { topicKey: "c:class-2", label: "التغذية", count: 2, distinctComplainants: 1 },
+    ]);
+  });
+
   it("does not count the same person complaining about different classifications as one repeat group", () => {
     const records: ComplainantRecord[] = [
       record({ complaintId: "c1", periodIndex: 0, classificationId: "class-1" }),
@@ -100,6 +122,22 @@ describe("detectMassComplaints", () => {
     const results = detectMassComplaints(records);
     expect(results).toHaveLength(1);
     expect(results[0].distinctComplainants).toBe(6);
+  });
+
+  it("keeps same-label classifications separate, counts unique identified people, and excludes duplicates", () => {
+    const records = Array.from({ length: 5 }, (_, i) => record({
+      complaintId: `a-${i}`, complainantIdentifier: `id-${i}`, periodIndex: 1,
+    }));
+    records.push(
+      record({ complaintId: "extra", complainantIdentifier: "id-0", periodIndex: 1 }),
+      record({ complaintId: "duplicate", complainantIdentifier: "id-6", periodIndex: 1, duplicateOfId: "a-0" }),
+      record({ complaintId: "missing", complainantIdentifier: null, periodIndex: 1 }),
+      record({ complaintId: "other", classificationId: "class-2", periodIndex: 0 }),
+    );
+    expect(detectMassComplaints(records)).toEqual([
+      { facility: "سجن أ", topicKey: "c:class-1", topicLabel: "التغذية", periodIndex: 1,
+        distinctComplainants: 5, totalComplaints: 6, previousPeriodDistinctComplainants: null },
+    ]);
   });
 
   it("does not flag a single repeating complainant as a mass complaint", () => {
