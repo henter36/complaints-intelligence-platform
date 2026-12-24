@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRepeatComplainantDirectory,
+  buildRepeatComplainantPeople,
+  buildRepeatComplainantExportDirectory,
+  buildFacilityScopedPeople,
+  resolveMinComplaintsPerPerson,
   buildRepeatComplainantConclusions,
   enrichFacilitiesWithPatternSignals,
   maskComplainantIdentifier,
@@ -554,5 +558,67 @@ describe("buildRepeatComplainantConclusions", () => {
 
   it("returns an empty list when there are no repeated people", () => {
     expect(buildRepeatComplainantConclusions(buildRepeatComplainantDirectory([], 0))).toEqual([]);
+  });
+});
+
+describe("repeat directory specialized aggregation paths", () => {
+  const rows = [
+    record({ complaintId: "p1-a", complainantIdentifier: "P1", facility: "سجن أ", effectiveDate: "2026-02-01", complainantName: "اسم أحدث" }),
+    record({ complaintId: "p1-b", complainantIdentifier: "P1", facility: "سجن أ", effectiveDate: "2026-01-01" }),
+    record({ complaintId: "p1-c", complainantIdentifier: "P1", facility: "سجن ب", classificationId: "cls-health", classificationLabel: "الصحة" }),
+    record({ complaintId: "p1-d", complainantIdentifier: "P1", facility: "سجن ب", classificationId: "cls-health", classificationLabel: "الصحة" }),
+    record({ complaintId: "p2-a", complainantIdentifier: "P2", facility: "سجن أ" }),
+    record({ complaintId: "p2-b", complainantIdentifier: "P2", facility: "سجن ب" }),
+    record({ complaintId: "dup", complainantIdentifier: "P3", isPotentialDuplicate: true }),
+    { ...record({ complaintId: "missing" }), complainantIdentifier: null },
+  ];
+
+  it.each([
+    {},
+    { sameTypeOnly: true },
+    { minDistinctTypes: 2 },
+    { minComplaintsPerPerson: 3, minDistinctTypes: 2, sameTypeOnly: true },
+    { minComplaintsPerPerson: 1 },
+  ])("keeps people, KPIs and every facility section equivalent with options %j", (options) => {
+    const directory = buildRepeatComplainantDirectory(rows, 7, undefined, options);
+    const combined = buildRepeatComplainantExportDirectory(rows, 7, options);
+    expect(buildRepeatComplainantPeople(rows, options)).toEqual(directory.people);
+    expect(combined.directory).toEqual(directory);
+    expect(combined.peopleByFacility).toEqual(
+      buildFacilityScopedPeople(rows, resolveMinComplaintsPerPerson(options), options)
+    );
+    expect(directory.people.every((person) => person.complainantIdentifierRaw !== "P3")).toBe(true);
+  });
+
+  it("keeps all complaint counts while bounding evidence and selecting the latest nonempty name", () => {
+    const records = Array.from({ length: 64 }, (_, i) => record({
+      complaintId: `c-${String(i).padStart(2, "0")}`,
+      complainantIdentifier: "REPEAT-TEST",
+      facility: i % 2 === 0 ? "سجن أ" : "سجن ب",
+      effectiveDate: i < 24 ? "2026-01-01" : "2026-02-01",
+      complainantName: i === 55 ? " الاسم الأحدث " : i < 24 ? "اسم قديم" : "  ",
+    }));
+    const person = buildRepeatComplainantPeople(records)[0]!;
+    expect(person).toMatchObject({
+      totalComplaints: 64,
+      complainantName: "الاسم الأحدث",
+      firstComplaintDate: "2026-01-01",
+      lastComplaintDate: "2026-02-01",
+      periodsPresent: 2,
+      recentActivity: true,
+      facilitiesCount: 2,
+    });
+    expect(person.complaintIds).toEqual([
+      ...records.filter((r) => r.facility === "سجن أ"),
+      ...records.filter((r) => r.facility === "سجن ب"),
+    ].slice(0, 50).map((r) => r.complaintId));
+  });
+
+  it("keeps an empty scope empty in every specialized path", () => {
+    expect(buildRepeatComplainantPeople([])).toEqual([]);
+    expect(buildRepeatComplainantExportDirectory([], 0)).toEqual({
+      directory: buildRepeatComplainantDirectory([], 0),
+      peopleByFacility: new Map(),
+    });
   });
 });
