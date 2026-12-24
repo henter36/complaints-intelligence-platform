@@ -99,22 +99,22 @@ export function MonitoringLeadershipDashboard({ onOpen }: Readonly<{ onOpen: (id
       actions={<><Button variant="outline" onClick={() => apply(filters)}><RefreshCw className="size-4" /> تحديث</Button>
         {data && <Button asChild><a href={`/api/monitoring/dashboard/pdf?${query}`} download><Download className="size-4" /> تصدير كامل النطاق PDF</a></Button>}</>} />
     <Card><CardContent className="p-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <label className="text-xs text-muted-foreground space-y-1">المنطقة
+      <label className="text-xs text-muted-foreground space-y-1"><span>المنطقة</span>
         <select className={selectClass} value={filters.region} onChange={e => selectRegion(e.target.value)}>
           <option value="">جميع المناطق</option>{regions.map(region => <option key={region} value={region}>{region}</option>)}
         </select>
       </label>
-      <label className="text-xs text-muted-foreground space-y-1">السجن
+      <label className="text-xs text-muted-foreground space-y-1"><span>السجن</span>
         <select className={selectClass} value={filters.facilityId} onChange={e => apply({ ...filters, facilityId: e.target.value })}>
           <option value="">جميع السجون</option>{facilities.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
       </label>
-      <label className="text-xs text-muted-foreground space-y-1">مدة القياس
+      <label className="text-xs text-muted-foreground space-y-1"><span>مدة القياس</span>
         <select className={selectClass} value={filters.periodDays} onChange={e => apply({ ...filters, periodDays: e.target.value })}>
           <option value="">جميع المدد</option>{["7", "14", "30"].map(days => <option key={days} value={days}>{days} يوماً</option>)}
         </select>
       </label>
-      <label className="text-xs text-muted-foreground space-y-1">نوع المتابعات
+      <label className="text-xs text-muted-foreground space-y-1"><span>نوع المتابعات</span>
         <select className={selectClass} value={String(filters.archived)} onChange={e => { setOptions([]); apply({ ...filters, archived: e.target.value === "true", region: "", facilityId: "" }); }}>
           <option value="false">الحالية</option><option value="true">المؤرشفة</option>
         </select>

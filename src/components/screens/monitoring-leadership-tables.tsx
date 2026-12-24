@@ -105,7 +105,7 @@ export function LeadershipCaseTable({ rows, onOpen }: Readonly<{ rows: Leadershi
   return <Card>
     <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
       <CardTitle className="text-base">تفاصيل المتابعات ({displayed.length})</CardTitle>
-      <label className="flex items-center gap-2 text-sm">النتيجة
+      <label className="flex items-center gap-2 text-sm"><span>النتيجة</span>
         <select className="rounded-md border bg-background px-3 py-2 text-sm" value={outcome} onChange={e => { setOutcome(e.target.value); setPage(1); }}>
           <option value="all">جميع النتائج</option>
           {OUTCOMES.map(value => <option key={value} value={value}>{OUTCOME_LABELS[value]}</option>)}

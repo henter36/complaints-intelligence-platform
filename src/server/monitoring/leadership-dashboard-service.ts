@@ -29,7 +29,7 @@ function facilityPredicate(filters: LeadershipFilters, options: LeadershipDashbo
 export async function loadLeadershipDashboard(params: URLSearchParams, now = new Date()): Promise<LeadershipDashboard> {
   const filters = filtersSchema.parse(Object.fromEntries(params));
   const archivedAt = filters.archived ? { not: null } : null;
-  return db.$transaction(async tx => {
+  return await db.$transaction(async tx => {
     const bases = await tx.facility.findMany({
       where: { monitoringCases: { some: { archivedAt } } },
       select: { id: true, name: true, region: true },

@@ -32,6 +32,10 @@ describe("leadership dashboard", () => {
     expect(snapshot.facilities.reduce((n, r) => n + r.total, 0)).toBe(6);
     expect(snapshot).toMatchObject({ facilityCount: 3, regionCount: 2 });
   });
+  it("retains unspecified-region cases without counting the bucket as a geographic region", () => {
+    const snapshot = summarizeLeadershipCases([fixture("1", "LOW_VOLUME", "f1", "غير محدد")]);
+    expect(snapshot).toMatchObject({ facilityCount: 1, regionCount: 0, regions: [{ label: "غير محدد", total: 1, pending: 1 }] });
+  });
   it("handles an empty scope without inventing a result or denominator", () => {
     expect(summarizeLeadershipCases([])).toMatchObject({ cases: [], regions: [], facilities: [], totals: countOutcomes([]), facilityCount: 0, regionCount: 0 });
     expect(countOutcomes([])).toMatchObject({ total: 0, judged: 0, attention: 0, pending: 0 });
