@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef, type ReactNode } from "react";
 import { PageHeader } from "@/components/shared/page-header";
+import { useMonitoringNavigation } from "@/components/shared/monitoring-navigation-context";
 import {
   Card, CardContent, CardHeader, CardTitle, CardDescription,
 } from "@/components/ui/card";
@@ -123,7 +124,6 @@ type FindingCardProps = Readonly<{
   finding: AnalyticalFinding;
   periods: { from: string; to: string }[];
   onNavigateToExplorer?: (query: Record<string, string>) => void;
-  onNavigateToMonitoring?: (query: Record<string, string>) => void;
 }>;
 
 /**
@@ -133,7 +133,8 @@ type FindingCardProps = Readonly<{
  * Reasons/timeline reuse the engine's own output (spec §4, §5, §8) — nothing
  * here is recomputed, and no extra query is made for the timeline.
  */
-function FindingCard({ finding, periods, onNavigateToExplorer, onNavigateToMonitoring }: FindingCardProps) {
+function FindingCard({ finding, periods, onNavigateToExplorer }: FindingCardProps) {
+  const onNavigateToMonitoring = useMonitoringNavigation();
   const metrics = finding.supportingMetrics;
   const { facility, classificationId } = finding.drilldownFilters;
   const monitoringScope = typeof facility === "string" && facility && typeof classificationId === "string" && classificationId
@@ -340,10 +341,9 @@ function formatDateShort(d: string): string {
 type AnalyticsProps = Readonly<{
   /** Navigates to the complaints explorer with the given query params applied (spec §6). */
   onNavigateToExplorer?: (query: Record<string, string>) => void;
-  onNavigateToMonitoring?: (query: Record<string, string>) => void;
 }>;
 
-export function Analytics({ onNavigateToExplorer, onNavigateToMonitoring }: AnalyticsProps = {}) {
+export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   // Filter state
   const [from, setFrom] = useState<string>(daysAgoIso(90));
   const [to, setTo] = useState<string>(todayIso());
@@ -1499,7 +1499,6 @@ export function Analytics({ onNavigateToExplorer, onNavigateToMonitoring }: Anal
                     finding={finding}
                     periods={analytics?.patternAnalysisPeriods ?? []}
                     onNavigateToExplorer={onNavigateToExplorer}
-                    onNavigateToMonitoring={onNavigateToMonitoring}
                   />
                 ))}
               </div>

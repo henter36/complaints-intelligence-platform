@@ -4,10 +4,21 @@ import { Download, Pencil, FileSearch } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { COVERAGE_LABELS, IMPACT_LABELS, IMPACT_SETTINGS, type ImpactPeriod } from "@/lib/monitoring/impact-analysis";
+import { COVERAGE_LABELS, IMPACT_LABELS, IMPACT_SETTINGS, type ImpactPeriod, type ImpactStatus } from "@/lib/monitoring/impact-analysis";
 import type { MonitoringDetail } from "@/lib/monitoring/monitoring-contract";
 
 function numberLabel(value: number | null) { return value === null ? "—" : value.toLocaleString("ar-SA"); }
+
+function statusColor(status: ImpactStatus): string {
+  if (status === "SUSTAINED_DECLINE") return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100";
+  if (status === "RELAPSE" || status === "INCREASE") return "bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-100";
+  return "";
+}
+function percentLabel(value: number | null): string {
+  if (value === null) return "—";
+  const prefix = value > 0 ? "+" : "";
+  return prefix + value + "%";
+}
 
 type Props = {
   detail: MonitoringDetail;
@@ -48,12 +59,11 @@ function PeriodTable({ periods, onOpen }: Readonly<{ periods: ImpactPeriod[]; on
 
 export function MonitoringImpactPanel({ detail, onEdit, onNavigateToExplorer }: Readonly<Props>) {
   const { record, impact } = detail;
-  const statusClass = impact.status === "SUSTAINED_DECLINE" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100"
-    : impact.status === "RELAPSE" || impact.status === "INCREASE" ? "bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-100" : "";
+  const statusClass = statusColor(impact.status);
   const stats = [
     { label: "متوسط الأساس", value: numberLabel(impact.baselineAverage) },
     { label: "آخر فترة متصلة", value: numberLabel(impact.latestCount) },
-    { label: "التغير من الأساس", value: impact.changePercent === null ? "—" : `${impact.changePercent > 0 ? "+" : ""}${impact.changePercent}%` },
+    { label: "التغير من الأساس", value: percentLabel(impact.changePercent) },
     { label: "الفترات المكتملة المتصلة", value: `${impact.completedAfter} / ${IMPACT_SETTINGS.followupPeriods}` },
   ];
   return (

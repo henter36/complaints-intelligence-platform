@@ -9,6 +9,7 @@ import {
 import type { AnalyticsData, DashboardData } from "@/lib/analytics/analytics-api-contract";
 import { makeAnalyticsData, makeDashboardData } from "@/lib/analytics/analytics-api-fixtures";
 import type { AnalyticalFinding } from "@/lib/analytics/analytical-finding";
+import { MonitoringNavigationContext } from "@/components/shared/monitoring-navigation-context";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -494,6 +495,19 @@ describe("Analytics — notes tab (pattern-analysis findings)", () => {
       from: "2026-01-01",
       to: "2026-01-31",
     });
+  });
+
+  it("opens a prefilled monitoring record only for findings with both scope fields", async () => {
+    const finding = chronicFinding();
+    const globalFinding = { ...finding, id: "global-example", entityName: "ملاحظة عامة", drilldownFilters: { facility: "سجن أ" } };
+    stubFetch({ analytics: () => jsonResponse(analyticsData({ findings: [finding, globalFinding] }), 200) });
+    const navigate = vi.fn();
+    const user = userEvent.setup();
+    render(<MonitoringNavigationContext.Provider value={navigate}><Analytics /></MonitoringNavigationContext.Provider>);
+    await user.click(await screen.findByRole("tab", { name: /الملاحظات/ }));
+    await user.click(await screen.findByRole("button", { name: "متابعة السجن والتصنيف" }));
+    expect(navigate).toHaveBeenCalledWith({ facility: "سجن أ", classificationId: "cls-1" });
+    expect(screen.getAllByRole("button", { name: "متابعة السجن والتصنيف" })).toHaveLength(1);
   });
 
   it("shows the empty-state message when there are no findings", async () => {

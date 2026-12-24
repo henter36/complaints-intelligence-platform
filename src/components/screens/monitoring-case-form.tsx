@@ -27,7 +27,10 @@ export function MonitoringCaseForm({ record, options, prefill, onClose, onSaved 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const value = (name: string) => String(form.get(name) ?? "").trim();
+    const value = (name: string) => {
+      const field = form.get(name);
+      return typeof field === "string" ? field.trim() : "";
+    };
     const optional = (name: string) => value(name) || null;
     const fields = {
       title: value("title"), intervention: optional("intervention"), interventionDate: optional("interventionDate"),
@@ -127,14 +130,14 @@ export function MonitoringCaseForm({ record, options, prefill, onClose, onSaved 
             </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="confirmed" />
-              أؤكد اكتمال البيانات لكل النطاق المذكور عند الحفظ
+              <span>أؤكد اكتمال البيانات لكل النطاق المذكور عند الحفظ</span>
             </label>
           </div>
           <div className="space-y-1">
             <Label htmlFor="monitor-notes">ملاحظات ونتائج الزيارات</Label>
             <Textarea id="monitor-notes" name="notes" maxLength={1600} defaultValue={record?.notes ?? ""} />
           </div>
-          {record && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="archived" defaultChecked={record.archived} /> أرشفة المتابعة (لا تحذف الشكاوى أو البيانات)</label>}
+          {record && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="archived" defaultChecked={record.archived} /><span>أرشفة المتابعة (لا تحذف الشكاوى أو البيانات)</span></label>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex gap-2 justify-end">
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>إلغاء</Button>

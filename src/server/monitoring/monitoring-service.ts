@@ -124,7 +124,7 @@ async function validateScope(tx: Prisma.TransactionClient, facilityId: string, c
 export async function createMonitoringCase(payload: unknown, actor: string): Promise<MonitoringCase> {
   const input = monitoringCreateSchema.parse(payload);
   const data = mutationFields(input);
-  return db.$transaction(async tx => {
+  return await db.$transaction(async tx => {
     await validateScope(tx, input.facilityId, input.classificationId);
     const row = await tx.monitoringCase.create({
       data: { ...data, facilityId: input.facilityId, classificationId: input.classificationId },
@@ -141,7 +141,7 @@ export async function createMonitoringCase(payload: unknown, actor: string): Pro
 export async function updateMonitoringCase(id: string, payload: unknown, actor: string): Promise<MonitoringCase> {
   const input = monitoringUpdateSchema.parse(payload);
   const data = mutationFields(input);
-  return db.$transaction(async tx => {
+  return await db.$transaction(async tx => {
     const current = await tx.monitoringCase.findUnique({ where: { id }, select: { archivedAt: true, version: true, periodDays: true, interventionDate: true, coverageFrom: true, coverageThrough: true } });
     if (!current) throw new MonitoringError("NOT_FOUND", "المتابعة غير موجودة.", 404);
     const updated = await tx.monitoringCase.updateMany({
@@ -164,7 +164,7 @@ export async function updateMonitoringCase(id: string, payload: unknown, actor: 
 
 /** At most nine indexed SQL counts for one selected case, never per complaint or list row. */
 export async function getMonitoringDetail(id: string, now = new Date()): Promise<MonitoringDetail> {
-  return db.$transaction(async tx => {
+  return await db.$transaction(async tx => {
     const row = await tx.monitoringCase.findUnique({ where: { id }, include });
     if (!row) throw new MonitoringError("NOT_FOUND", "المتابعة غير موجودة.", 404);
     const record = serialize(row);

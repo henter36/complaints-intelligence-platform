@@ -112,9 +112,9 @@ export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExpl
               <option value="">جميع السجون</option>
               {options?.facilities.map(f => <option key={f.id} value={f.id}>{f.region ? f.region + " — " : ""}{f.name}</option>)}
             </select>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived} onChange={e => { resetList(); setArchived(e.target.checked); }} /> عرض المؤرشفة</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived} onChange={e => { resetList(); setArchived(e.target.checked); }} /><span>عرض المؤرشفة</span></label>
             {listError && <p role="alert" className="text-destructive text-sm">{listError}</p>}
-            {!list && !listError && <p role="status" className="text-sm text-muted-foreground">جارٍ التحميل...</p>}
+            {!list && !listError && <output className="block text-sm text-muted-foreground">جارٍ التحميل...</output>}
             {list?.records.length === 0 && <p className="text-sm text-muted-foreground py-4">لا توجد متابعات في هذا النطاق.</p>}
             {list?.records.map(record => (
               <button type="button" key={record.id} aria-pressed={selected === record.id}
@@ -138,7 +138,11 @@ export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExpl
           </CardContent></Card>}
       </div>
       {openForm && options && <MonitoringCaseForm key={openForm.record?.id ?? "new"} record={openForm.record} options={options} prefill={prefill ?? undefined}
-        onClose={() => { if (prefill) replaceCaseInUrl(selected); setForm(null); setPrefill(null); }} onSaved={saved} />}
+        onClose={() => {
+          if (prefill) { replaceCaseInUrl(selected); }
+          setForm(null);
+          setPrefill(null);
+        }} onSaved={saved} />}
     </div>
   );
 }
