@@ -130,13 +130,10 @@ function checkPrismaSchema() {
 /**
  * Regression guard for the `prisma` CLI vs `@prisma/client` dependency split
  * (see docs/production-deployment-guide.md#dependency-policy). `prisma` is a
- * build/deploy CLI tool — it pulls in `@prisma/config` -> `deepmerge-ts`,
- * which has no fix within the Prisma 6.x line (GHSA-ggr8-5vv4-36mx) — so it
- * must live in devDependencies, where `npm audit --omit=dev` (the CI
- * "Runtime high vulnerability audit" hard gate) never sees it. `@prisma/client`
+ * build/deploy CLI tool and must live in devDependencies. `@prisma/client`
  * is the actual runtime dependency (the generated client the app imports) and
- * must stay in dependencies. If either regresses, the runtime audit gate
- * silently starts failing again on the next Prisma/deepmerge-ts advisory.
+ * must stay in dependencies. The runtime audit is a separate hard gate; npm
+ * may include optional peer dependencies even when declared as dev tools.
  */
 function checkDependencyClassification() {
   const pkgPath = path.join(ROOT, "package.json");
