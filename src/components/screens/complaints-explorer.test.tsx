@@ -87,6 +87,13 @@ describe("complaints explorer helpers", () => {
     expect(exportQuery.get("aiAnalyzed")).toBe("true");
   });
 
+  it("preserves the exact null-classification filter in list and export requests", () => {
+    const scoped = { ...baseFilters, classificationId: "", unclassifiedOnly: true };
+    expect(buildComplaintQuery(scoped, "receivedDate", "desc", 1).get("hasClassification")).toBe("false");
+    expect(buildComplaintQuery(scoped, "receivedDate", "desc").get("hasClassification")).toBe("false");
+    expect(buildComplaintQuery(baseFilters, "receivedDate", "desc").has("hasClassification")).toBe(false);
+  });
+
   it("propagates the opt-in technical-duplicate filter into list and export queries", () => {
     const filtered = { ...baseFilters, excludeTechnicalDuplicates: true };
     const list = buildComplaintQuery(filtered, "receivedDate", "desc", 1);

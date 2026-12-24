@@ -34,6 +34,9 @@ const nextConfig: NextConfig = {
     "/api/monitoring/**": [
       "./src/server/reports/assets/fonts/**",
     ],
+    "/api/analytics/change-drivers/pdf": [
+      "./src/server/reports/assets/fonts/**",
+    ],
     "/api/analytics/early-warning/pdf": [
       "./src/server/reports/assets/fonts/**",
     ],
