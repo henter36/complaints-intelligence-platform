@@ -246,6 +246,10 @@ export type FacilityFollowUpRow = {
   repeatComplainants: number | null;
   /** Total repeated complaints tied to those complainants, or null. */
   repeatComplaints: number | null;
+  /** Leading repeat topic by complaint count, with its own distinct people and complaints (not facility totals). */
+  repeatTopic?: { label: string; complainants: number; complaints: number };
+  /** Label from the exact current-period mass-complaint finding supplying spread counts. */
+  spreadTopicLabel?: string;
   /** Distinct complainants behind a mass/collective complaint, or null when no MASS_COMPLAINT finding applies. */
   spreadComplainants: number | null;
   /** Total complaints behind that mass/collective complaint, or null. */

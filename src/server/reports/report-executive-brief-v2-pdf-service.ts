@@ -22,6 +22,7 @@ import {
   PRINT_EXECUTIVE_PAGE_SIZE,
   REPORT_DESIGN_TOKENS,
 } from "@/lib/reports/design-tokens";
+import { PATTERN_ANALYSIS_CONFIG } from "@/lib/analytics/pattern-analysis-config";
 import type {
   RegionReferenceRow,
   ClassificationBriefRow,
@@ -1264,18 +1265,44 @@ const FOLLOW_UP_COLUMNS: readonly ColDef[] = [
   { key: "topIssueLabel", label: "أبرز مشكلة", weight: 1.2 },
   { key: "patternLabel", label: "النمط", weight: 0.9 },
   { key: "streakPeriods", label: "مدة الاستمرار", weight: 0.85 },
-  { key: "repeat", label: "التكرار", weight: 1.0 },
-  { key: "spread", label: "الانتشار", weight: 1.0 },
+  { key: "repeat", label: "التكرار حسب التصنيف", weight: 1.85 },
+  { key: "spread", label: "الانتشار حسب التصنيف", weight: 1.6 },
   { key: "priorityBand", label: "الأولوية", weight: 0.65 },
 ];
 
-const FOLLOW_UP_SCOPE_NOTE = "التكرار عبر فترات القياس، والانتشار لموضوع واحد في الفترة الحالية. قد يتزامن التحسن في تصنيف مع استمرار رصد التكرار عبر الفترات.";
+// The first fetched period is a comparison baseline, outside the repeat window.
+function followUpScopeNote(brief: ExecutiveBriefV2Data): string {
+  const periods = brief.patternAnalysis?.periods.slice(1) ?? [];
+  const first = periods[0];
+  const last = periods.at(-1);
+  const repeatWindow = first && last
+    ? ` (${formatReportNumber(periods.length)} فترات من ${first.from} إلى ${last.to})`
+    : " عبر فترات القياس";
+  return `التكرار${repeatWindow}: شكاوى الشخص نفسه في التصنيف نفسه (أو الموضوع غير المصنف) عبر فترتين فأكثر، وتشمل جميع شكاواه المطابقة؛ يُعرض الأعلى بعدد الشكاوى ثم إجمالي السجن. الانتشار: تصنيف واحد في الفترة الحالية، الأعلى بعدد الشكاوى بين ${formatReportNumber(PATTERN_ANALYSIS_CONFIG.massComplaintMinDistinctComplainants)} أشخاص مختلفين فأكثر. الأعداد تخص التصنيف المبين ما لم يُذكر الإجمالي.`;
+}
 
 function formatEvidenceCounts(people: number | null, complaints: number | null): string {
   const lines: string[] = [];
   if (people !== null) lines.push(`الأشخاص: ${formatReportNumber(people)}`);
   if (complaints !== null) lines.push(`الشكاوى: ${formatReportNumber(complaints)}`);
   return lines.length > 0 ? lines.join("\n") : "—";
+}
+
+function formatRepeatEvidence(row: FacilityFollowUpRow): string {
+  const totals = formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints);
+  if (!row.repeatTopic) return totals === "—" ? totals : `إجمالي السجن فقط\n${totals}`;
+  const topic = row.repeatTopic;
+  return [
+    topic.label,
+    formatEvidenceCounts(topic.complainants, topic.complaints),
+    "إجمالي السجن:",
+    formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints),
+  ].join("\n");
+}
+
+function formatSpreadEvidence(row: FacilityFollowUpRow): string {
+  const counts = formatEvidenceCounts(row.spreadComplainants, row.spreadComplaints);
+  return counts === "—" ? counts : `${row.spreadTopicLabel ?? "التصنيف غير متاح"}\n${counts}`;
 }
 
 function followUpIssueLabel(row: FacilityFollowUpRow): string {
@@ -1291,8 +1318,8 @@ function followUpIssueLabel(row: FacilityFollowUpRow): string {
 function formatFacilityFollowUpCell(row: FacilityFollowUpRow, key: string): string {
   if (key === "streakPeriods") return row.streakPeriods === null ? "—" : formatReportNumber(row.streakPeriods);
   if (key === "totalComplaints") return formatFollowUpTotalComplaints(row);
-  if (key === "repeat") return formatEvidenceCounts(row.repeatComplainants, row.repeatComplaints);
-  if (key === "spread") return formatEvidenceCounts(row.spreadComplainants, row.spreadComplaints);
+  if (key === "repeat") return formatRepeatEvidence(row);
+  if (key === "spread") return formatSpreadEvidence(row);
   if (key === "topIssueLabel") return followUpIssueLabel(row);
   return formatTableValue((row as Record<string, unknown>)[key]);
 }
@@ -1362,13 +1389,13 @@ function drawFollowUpTable(doc: PDFKit.PDFDocument, rows: readonly FacilityFollo
   return rowY;
 }
 
-function layoutFollowUpNote(doc: PDFKit.PDFDocument, width: number) {
+function layoutFollowUpNote(doc: PDFKit.PDFDocument, width: number, brief: ExecutiveBriefV2Data) {
   doc.font("Body").fontSize(10.5);
-  return preparePdfTextLayout(doc, FOLLOW_UP_SCOPE_NOTE, { width, wordSpacing: WORD_SPACING });
+  return preparePdfTextLayout(doc, followUpScopeNote(brief), { width, wordSpacing: WORD_SPACING });
 }
 
-function drawFollowUpNote(doc: PDFKit.PDFDocument, x: number, y: number, width: number): number {
-  const note = layoutFollowUpNote(doc, width);
+function drawFollowUpNote(doc: PDFKit.PDFDocument, x: number, y: number, width: number, brief: ExecutiveBriefV2Data): number {
+  const note = layoutFollowUpNote(doc, width, brief);
   doc.fillColor(COLORS.neutral);
   note.lines.forEach((line, index) => drawPreparedRightLine(doc, line.visualText, x, y + index * note.lineHeight, width));
   return y + note.height + 5;
@@ -2032,7 +2059,7 @@ export function planPage4Layout(
   });
 
   const selectedFollowUpRows = followUpRows.slice(0, facilityRowCounts.topRows);
-  const followUpNoteHeight = selectedFollowUpRows.length > 0 ? layoutFollowUpNote(doc, contentWidth).height + 5 : 0;
+  const followUpNoteHeight = selectedFollowUpRows.length > 0 ? layoutFollowUpNote(doc, contentWidth, brief).height + 5 : 0;
   y += FACILITY_SECTION_TITLE_H + followUpNoteHeight + planFollowUpTable(doc, selectedFollowUpRows, contentWidth).height + gap;
   y += FACILITY_SECTION_TITLE_H + sustainedImprovementNoteReserve
     + FACILITY_TABLE_HEADER_H + facilityRowCounts.bottomRows * FACILITY_ROW_HEIGHT + gap;
@@ -2155,7 +2182,7 @@ function renderPage4(ctx: V2Context): void {
 
   y = drawSectionTitle(doc, "السجون الأكثر حاجة للمتابعة", margin, y, contentWidth);
   const selectedFollowUpRows = followUpRows.slice(0, facilityRowCounts.topRows);
-  if (selectedFollowUpRows.length > 0) y = drawFollowUpNote(doc, margin, y, contentWidth);
+  if (selectedFollowUpRows.length > 0) y = drawFollowUpNote(doc, margin, y, contentWidth, brief);
   y = drawFollowUpTable(doc, selectedFollowUpRows, margin, y, contentWidth);
   y += gap;
 

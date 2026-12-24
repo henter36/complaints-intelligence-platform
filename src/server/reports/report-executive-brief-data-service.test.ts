@@ -2624,6 +2624,26 @@ describe("buildFacilitiesNeedingFollowUp — V2 only, spec §1/§3/§10/§11 (pr
     expect(withNeither[0].spreadComplainants).toBeNull();
   });
 
+  it("keeps the leading repeat topic, facility totals, and selected spread classification distinct from the top issue", () => {
+    const findings = [
+      makeFinding({ id: "issue", facility: "سجن أ", entityName: "سجن أ — العلاج", priorityScore: 90 }),
+      makeFinding({ id: "repeat", facility: "سجن أ", type: "REPEAT_COMPLAINANT", entityType: "FACILITY",
+        currentValue: 647, supportingMetrics: {
+          repeatComplainantCount: 207, topRepeatTopicLabel: "الاتصال", topRepeatTopicIsClassified: true,
+          topRepeatTopicComplaintCount: 205, topRepeatTopicComplainantCount: 90,
+        } }),
+      makeFinding({ id: "spread1", facility: "سجن أ", type: "MASS_COMPLAINT", entityType: "FACILITY",
+        currentValue: 74, supportingMetrics: { distinctComplainants: 70, topicLabel: "الإعاشة", topicIsClassified: true } }),
+      makeFinding({ id: "spread2", facility: "سجن أ", type: "MASS_COMPLAINT", entityType: "FACILITY",
+        currentValue: 60, supportingMetrics: { distinctComplainants: 50, topicLabel: "النقل", topicIsClassified: true } }),
+    ];
+    expect(buildFacilitiesNeedingFollowUp(findings, { "سجن أ": 152 })[0]).toMatchObject({
+      topIssueLabel: "العلاج", totalComplaints: 152, repeatComplainants: 207, repeatComplaints: 647,
+      repeatTopic: { label: "الاتصال", complainants: 90, complaints: 205 },
+      spreadTopicLabel: "الإعاشة", spreadComplainants: 70, spreadComplaints: 74,
+    });
+  });
+
   it("excludes the unspecified (غير محدد) facility bucket", () => {
     const rows = buildFacilitiesNeedingFollowUp(
       [makeFinding({ id: "c", facility: "غير محدد", priorityScore: 90 })],
