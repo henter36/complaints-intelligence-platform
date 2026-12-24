@@ -88,3 +88,25 @@ describe("filterPeriodChangeDigestByScope", () => {
     expect(scoped.newlySpreadingClassifications).toEqual(["الرعاية الصحية"]);
   });
 });
+
+it("filters all digest categories and spread by classification identity", () => {
+  const row = (classificationId: string) => ({
+    key: classificationId, classificationId, classificationLabel: "اسم مشترك", facility: "سجن أ",
+    pattern: "SUSTAINED_IMPROVEMENT" as const, priorityBand: "LOW" as const,
+  });
+  const rows = [row("health"), row("food")];
+  const digest: PeriodChangeDigest = {
+    newProblems: rows, continuingProblems: rows, worsenedProblems: rows.map((r) => ({
+      key: r.key, classificationId: r.classificationId, classificationLabel: r.classificationLabel, facility: r.facility,
+      from: "LOW", to: "HIGH",
+    })),
+    relapsedProblems: rows, improvedFacilities: rows, sustainedImprovements: rows, exitedPriorityList: rows,
+    newlySpreadingClassifications: ["اسم مشترك", "اسم مشترك"],
+    newlySpreadingDetails: rows.map((r) => ({ classificationId: r.classificationId, classificationLabel: r.classificationLabel, facilities: [r.facility] })),
+  };
+  const scoped = filterPeriodChangeDigestByScope(digest, { classificationId: "health" });
+  for (const list of [scoped.newProblems, scoped.continuingProblems, scoped.worsenedProblems, scoped.relapsedProblems, scoped.improvedFacilities, scoped.sustainedImprovements, scoped.exitedPriorityList, scoped.newlySpreadingDetails]) {
+    expect(list?.map((item) => item.classificationId)).toEqual(["health"]);
+  }
+  expect(scoped.newlySpreadingClassifications).toEqual(["اسم مشترك"]);
+});

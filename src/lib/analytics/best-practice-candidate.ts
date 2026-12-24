@@ -114,16 +114,8 @@ export function evaluateBestPracticeCandidacy(
   const currentValue = finding.currentValue;
   const decrease = startValue - currentValue;
   const streakPeriods = streakPeriodsOf(finding);
-  // Deliberately NOT finding.changeRate: that field is first→last over the
-  // WHOLE analysis window (see multi-period-trend.ts), which can differ
-  // materially from the verified decline streak startValue/currentValue
-  // actually shown in this row — e.g. an older, higher pre-streak value can
-  // make the whole-window rate look far stronger (or weaker) than what the
-  // streak itself achieved. Recomputing directly from startValue/currentValue
-  // keeps the gate, the reason wording, and the merit score all describing
-  // the EXACT same decline the row displays. This does not change
-  // multi-period-trend.ts's own semantics — finding.changeRate is untouched
-  // and still used everywhere else (ranking tables, digest text, etc.).
+  // Derive the rate from the reported streak endpoints, including for
+  // legacy findings created before the engine used the streak baseline.
   const changeRatePercent = startValue > 0 ? ((currentValue - startValue) / startValue) * 100 : null;
   const classificationId = finding.entityId;
   const classificationLabel = classificationLabelFromEntityName(finding.entityName);
@@ -133,9 +125,8 @@ export function evaluateBestPracticeCandidacy(
   // classification — this is the ADDITIONAL "is it big/deep/long enough"
   // bar so a 2→1 or 1→0 blip can never outrank a genuine 73→32 decline.
   // THE ONLY change-rate gate is config.improvementDropPercent (the same
-  // threshold value multi-period-trend.ts uses for its own whole-window
-  // check) — but applied here to the candidate-specific streak rate above,
-  // not the finding's whole-window rate. bestPracticeCandidate.strongReasonChangeRatePercent
+  // threshold value multi-period-trend.ts uses for the verified decline
+  // streak). bestPracticeCandidate.strongReasonChangeRatePercent
   // is a separate, stricter, TEXT-ONLY threshold used solely by
   // buildReasonLabel below; it never excludes a candidate.
   const passesGates =

@@ -74,3 +74,17 @@ describe("classifyTrend", () => {
     expect(isNegativeTrend("STABLE")).toBe(false);
   });
 });
+
+describe("verified decline baseline", () => {
+  it.each([[0, 10, 40, 30, 20, 10], [10, 10, 40, 30, 20, 10]])(
+    "recognizes a material decline from its actual peak despite the window baseline",
+    (...counts) => {
+      const trend = classifyTrend(counts);
+      expect(trend.pattern).toBe("SUSTAINED_IMPROVEMENT");
+      expect(trend.streakPeriods).toBe(4);
+    }
+  );
+  it("does not mistake an old large drop followed by a small trailing decline for substantial improvement", () => {
+    expect(classifyTrend([100, 20, 25, 24, 23]).pattern).not.toBe("SUSTAINED_IMPROVEMENT");
+  });
+});

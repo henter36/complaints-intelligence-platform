@@ -249,7 +249,13 @@ async function buildEnrichedDirectory(
     const currentToExclusive = new Date(new Date(`${toParam}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
     if (!Number.isNaN(currentFrom.getTime()) && !Number.isNaN(currentToExclusive.getTime())) {
       const patternAnalysis = await loadPatternAnalysisForFilters(currentFrom, currentToExclusive, {
-        region: params.get("regionId") ?? params.get("region"),
+        region: query.region ?? query.regionId,
+        facility: query.facility ?? query.facilityId,
+        classificationId: query.classificationId,
+        recordFilters: {
+          department: query.department ?? query.departmentId, categoryId: query.categoryId,
+          priority: query.priority, severity: query.severity, channel: query.channel, status: query.status,
+        },
       });
       const highPriorityFacilities = new Set(
         patternAnalysis.findings

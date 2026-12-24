@@ -342,6 +342,7 @@ function isPeriodChangeDigest(value: unknown): value is AnalyticsData["periodCha
     && isWorsenedProblemArray(value.worsenedProblems)
     && isPatternSnapshotArray(value.relapsedProblems)
     && isPatternSnapshotArray(value.improvedFacilities)
+    && (value.sustainedImprovements === undefined || isPatternSnapshotArray(value.sustainedImprovements))
     && isPatternSnapshotArray(value.exitedPriorityList)
     && isStringArray(value.newlySpreadingClassifications)
   );

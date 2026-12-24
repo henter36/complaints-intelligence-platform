@@ -36,7 +36,7 @@ import {
   type ComparisonState,
 } from "@/lib/analytics/comparison-evaluation";
 import type { AnalyticalFinding } from "@/lib/analytics/analytical-finding";
-import type { PeriodChangeDigest } from "@/lib/analytics/period-change-digest";
+import { continuingSustainedImprovements, type PeriodChangeDigest } from "@/lib/analytics/period-change-digest";
 import { findingTypeLabel } from "@/lib/analytics/finding-labels";
 import { buildExplorerDrilldownQuery } from "@/lib/analytics/drilldown-query";
 import {
@@ -228,7 +228,8 @@ function PeriodChangeDigestCard({ digest }: PeriodChangeDigestCardProps) {
     { label: "مشكلات مستمرة", count: digest.continuingProblems.length, icon: <Activity className="h-3.5 w-3.5" />, tone: "text-amber-600" },
     { label: "مشكلات تفاقمت", count: digest.worsenedProblems.length, icon: <TrendingUp className="h-3.5 w-3.5" />, tone: "text-red-600" },
     { label: "عادت بعد تحسن", count: digest.relapsedProblems.length, icon: <Zap className="h-3.5 w-3.5" />, tone: "text-amber-600" },
-    { label: "مواقع تحسنت", count: digest.improvedFacilities.length, icon: <CheckCircle2 className="h-3.5 w-3.5" />, tone: "text-emerald-600" },
+    { label: "حالات تحسن جديدة", count: digest.improvedFacilities.length, icon: <CheckCircle2 className="h-3.5 w-3.5" />, tone: "text-emerald-600" },
+    { label: "حالات تواصل التحسن", count: continuingSustainedImprovements(digest).length, icon: <CheckCircle2 className="h-3.5 w-3.5" />, tone: "text-emerald-600" },
     { label: "خرجت من قائمة الأولوية", count: digest.exitedPriorityList.length, icon: <TrendingDown className="h-3.5 w-3.5" />, tone: "text-emerald-600" },
     { label: "تصنيفات بدأت بالانتشار", count: digest.newlySpreadingClassifications.length, icon: <MapPin className="h-3.5 w-3.5" />, tone: "text-red-600" },
   ];
@@ -364,7 +365,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     filterRequestRef.current = requestId;
     const canUpdate = () => !controller.signal.aborted && filterRequestRef.current === requestId;
 
-    (async () => {
+    void (async () => {
       try {
         setFiltersError(null);
         const res = await fetch("/api/filters", { signal: controller.signal });

@@ -8,6 +8,7 @@ import {
   type PatternAnalysisConfig,
 } from "@/lib/analytics/pattern-analysis-config";
 import { classifyTrend, isNegativeTrend, type PeriodUnit, type TrendPattern } from "@/lib/analytics/multi-period-trend";
+import { evaluateComparison } from "@/lib/analytics/comparison-evaluation";
 import { evaluateChronicIssue } from "@/lib/analytics/chronic-issue-detection";
 import { computePriorityScore, type PriorityBand } from "@/lib/analytics/priority-score";
 import {
@@ -35,10 +36,11 @@ import {
   UNCLASSIFIED_PATTERN_SNAPSHOT_KEY,
   type PatternSnapshot,
   type PeriodChangeDigest,
+  type PatternSpreadSnapshot,
 } from "@/lib/analytics/period-change-digest";
 import type { PatternSeries, PatternSeriesRecord } from "./pattern-period-series-service";
 
-const DETECTOR_VERSION = "pattern-v1";
+const DETECTOR_VERSION = "pattern-v2";
 const UNCLASSIFIED_KEY = UNCLASSIFIED_PATTERN_SNAPSHOT_KEY;
 const UNCLASSIFIED_LABEL = "غير مصنف";
 const MAX_FINDINGS_PER_TYPE = 10;
@@ -93,13 +95,13 @@ type ClassificationAggregate = {
   label: string;
   /** periodIndex -> per-period aggregate (volume, wing breakdown, evidence ids). */
   periods: Map<number, CellAggregate>;
-  /** complainantIdentifier -> stats across the WHOLE fetched window, for this exact facility×classification. */
+  /** complainantIdentifier -> stats across the current measurement window for this exact facility×classification. */
   complainants: Map<string, ComplainantStat>;
 };
 
 type FacilityMap = Map<string, Map<string, ClassificationAggregate>>;
 
-function buildAggregation(records: readonly PatternSeriesRecord[]): FacilityMap {
+function buildAggregation(records: readonly PatternSeriesRecord[], windowStartIndex = 0): FacilityMap {
   const byFacility: FacilityMap = new Map();
 
   for (const record of records) {
@@ -121,7 +123,7 @@ function buildAggregation(records: readonly PatternSeriesRecord[]): FacilityMap 
     if (cell.complaintIds.length < MAX_EVIDENCE_IDS) cell.complaintIds.push(record.complaintId);
     agg.periods.set(record.periodIndex, cell);
 
-    if (record.complainantIdentifier?.trim()) {
+    if (record.periodIndex >= windowStartIndex && record.complainantIdentifier?.trim()) {
       const stat = agg.complainants.get(record.complainantIdentifier) ?? { periods: new Set<number>(), count: 0 };
       stat.periods.add(record.periodIndex);
       stat.count += 1;
@@ -170,7 +172,7 @@ function orgTotalsByPeriod(facilityTotals: Map<string, number[]>, totalPeriods: 
   return totals;
 }
 
-/** Repeat/mass stats scoped to exactly this facility×classification cell, across the whole fetched window. */
+/** Repeat stats scoped to the same measurement window as the denominator. */
 function cellComplainantStats(agg: ClassificationAggregate): {
   repeatComplaints: number;
   distinctComplainants: number;
@@ -228,6 +230,7 @@ type CellWork = {
   facilityTotalCurrent: number;
   repeatRatePercent: number;
   distinctComplainants: number;
+  unobservedPeriods: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -235,45 +238,55 @@ type CellWork = {
 // ---------------------------------------------------------------------------
 
 export type PatternFindingsComputation = {
-  /** Display-facing findings — capped at MAX_FINDINGS_PER_TYPE per type, exactly what computePatternFindings has always returned. Never widen this for any report/API consumer. */
+  /** Display-only cap; the scoped consumer applies it after filtering. */
   findings: AnalyticalFinding[];
-  /**
-   * Every CLASSIFICATION-scoped CHRONIC_ISSUE / TREND_PATTERN /
-   * SUSTAINED_IMPROVEMENT finding this run produced, BEFORE the
-   * MAX_FINDINGS_PER_TYPE display cap. Exists solely to feed the
-   * operational-practices topic selector (see operational-practices.ts) so
-   * a real topic ranked just outside the top 10 chronic issues can still be
-   * considered for a practice recommendation — it is never itself shown in
-   * a report or exposed through an API response.
-   */
+  /** Complete, uncapped results, used server-side for filtering and accurate totals. */
+  allFindings: AnalyticalFinding[];
   operationalPracticeFindings: AnalyticalFinding[];
+  snapshots: PatternSnapshot[];
+  spreading: PatternSpreadSnapshot[];
 };
 
-/**
- * Optional out-parameter through which computePatternFindings hands its
- * uncapped classification findings back to
- * computePatternFindingsWithOperationalPracticeSource — an explicit, per-call
- * object (never module/global state) that lets both public entry points
- * share this single engine run without computePatternFindings itself
- * changing shape for its many existing callers.
- */
-type OperationalPracticeFindingsSink = { findings: AnalyticalFinding[] };
+const CAPPED_TYPES = new Set<AnalyticalFinding["type"]>([
+  "CHRONIC_ISSUE", "TREND_PATTERN", "SUSTAINED_IMPROVEMENT", "REPEAT_COMPLAINANT",
+  "MASS_COMPLAINT", "CROSS_FACILITY_SPREAD", "MULTI_ISSUE_FACILITY",
+]);
 
-/** Display-facing findings only — capped at MAX_FINDINGS_PER_TYPE per type. */
+function compareFindingsForDisplay(a: AnalyticalFinding, b: AnalyticalFinding): number {
+  const score = b.priorityScore - a.priorityScore;
+  if (score !== 0) return score;
+  if (a.type !== b.type) return a.type.localeCompare(b.type);
+  if (a.type === "SUSTAINED_IMPROVEMENT") {
+    const decrease = (b.previousValue ?? 0) - b.currentValue - ((a.previousValue ?? 0) - a.currentValue);
+    if (decrease !== 0) return decrease;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+export function capPatternFindings(findings: readonly AnalyticalFinding[]): AnalyticalFinding[] {
+  const counts = new Map<AnalyticalFinding["type"], number>();
+  return findings.toSorted(compareFindingsForDisplay).filter((finding) => {
+    if (!CAPPED_TYPES.has(finding.type)) return true;
+    const count = counts.get(finding.type) ?? 0;
+    counts.set(finding.type, count + 1);
+    return count < MAX_FINDINGS_PER_TYPE;
+  });
+}
+
 export function computePatternFindings(
   series: PatternSeries,
   config: PatternAnalysisConfig = PATTERN_ANALYSIS_CONFIG,
-  periodUnit: PeriodUnit = "فترة",
-  operationalPracticeSink?: OperationalPracticeFindingsSink
+  periodUnit: PeriodUnit = "فترة"
 ): AnalyticalFinding[] {
-  const totalPeriods = series.periods.length;
-  // Need minPeriodsForContinuity current periods + 1 extra for the
-  // "as of previous period" snapshot used by the change digest.
-  if (totalPeriods < config.minPeriodsForContinuity + 1) return [];
+  return computeWindowFindings(series, config, periodUnit, 1).findings;
+}
 
+function createWindowContext(series: PatternSeries, config: PatternAnalysisConfig, periodUnit: PeriodUnit, windowStartIndex: number) {
+  const totalPeriods = series.periods.length;
+  const windowPeriods = totalPeriods - windowStartIndex;
   const detectedAt = nowIso();
   const filters = periodFilters(series);
-  const byFacility = buildAggregation(series.records);
+  const byFacility = buildAggregation(series.records, windowStartIndex);
   const facilityTotals = facilityTotalsByPeriod(byFacility, totalPeriods);
   const classificationOrgTotals = classificationOrgTotalsByPeriod(byFacility, totalPeriods);
   const orgTotals = orgTotalsByPeriod(facilityTotals, totalPeriods);
@@ -281,74 +294,131 @@ export function computePatternFindings(
   const currentIdx = totalPeriods - 1;
   const previousIdx = totalPeriods - 2;
 
-  const cellWork: CellWork[] = [];
-  const crossFacilityChangesCurrent: FacilityClassificationChange[] = [];
-  const compositionInputsByFacility = new Map<string, { label: string; currentCount: number; previousCount: number }[]>();
-  const multiIssueSignals: FacilityClassificationSignal[] = [];
+  return { series, config, periodUnit, windowStartIndex, totalPeriods, windowPeriods,
+    detectedAt, filters, byFacility, facilityTotals, classificationOrgTotals, orgTotals, currentIdx, previousIdx };
+}
+type WindowContext = ReturnType<typeof createWindowContext>;
+type CompositionItem = { label: string; currentCount: number; previousCount: number };
+type CellCollection = {
+  cellWork: CellWork[];
+  coverageFindings: AnalyticalFinding[];
+  currentSnapshots: PatternSnapshot[];
+  crossFacilityChangesCurrent: FacilityClassificationChange[];
+  compositionInputsByFacility: Map<string, CompositionItem[]>;
+  multiIssueSignals: FacilityClassificationSignal[];
+};
 
+function classificationIdFilter(classKey: string): Record<string, string> {
+  return classKey === UNCLASSIFIED_KEY ? {} : { classificationId: classKey };
+}
+
+function prepareCellWork(ctx: WindowContext, collection: CellCollection, facility: string, classKey: string,
+  agg: ClassificationAggregate, facilityTotalSeries: number[]): CellWork | null {
+  const { totalPeriods, windowStartIndex, config, periodUnit, currentIdx, previousIdx,
+    filters, detectedAt, classificationOrgTotals, orgTotals } = ctx;
+  const { label } = agg;
+  const classificationId = classKey === UNCLASSIFIED_KEY ? null : classKey;
+  const counts = countsFor(agg, totalPeriods);
+  const trendCurrent = classifyTrend(counts.slice(windowStartIndex), config, periodUnit);
+  const unobservedPeriods = facilityTotalSeries.slice(windowStartIndex).filter((total) => total === 0).length;
+  const declineUnobserved = trendCurrent.pattern === "SUSTAINED_IMPROVEMENT"
+    && facilityTotalSeries.slice(-trendCurrent.streakPeriods).includes(0);
+  // Complaint records establish activity, not complete reporting. An
+  // entirely silent facility-period cannot prove a zero complaint count.
+  // Block positive performance conclusions, but never erase observed risks.
+  if (facilityTotalSeries[currentIdx] === 0 || declineUnobserved) {
+    collection.currentSnapshots.push({
+      key: cellKey(facility, classKey), facility, classificationId,
+      classificationLabel: label, pattern: "INSUFFICIENT_DATA", priorityBand: "LOW",
+    });
+    if (trendCurrent.pattern === "SUSTAINED_IMPROVEMENT" || (counts[previousIdx] ?? 0) >= config.minComplaintsForSignal) {
+      collection.coverageFindings.push(buildFinding({
+        id: `pattern_coverage:${facility}:${classKey}:${filters.from ?? ""}`,
+        type: "DATA_QUALITY", entityType: "CLASSIFICATION",
+        entityId: classificationId,
+        entityName: `${facility} — ${label}`,
+        currentValue: counts[currentIdx], previousValue: counts[previousIdx] ?? null,
+        difference: null, changeRate: null, severity: "MEDIUM", priorityScore: 0, confidence: "LOW",
+        detectionSource: "QUANTITATIVE",
+        explanation: `لا يمكن تأكيد تحسن ${label} في ${facility}: توجد فترات دون أي سجلات شكاوى للموقع ضمن نطاق التحليل، ولم يُثبت اكتمال التوريد.`,
+        supportingMetrics: { unobservedPeriods, coverageUnverified: true },
+        evidenceComplaintIds: [], evidenceSpans: [],
+        limitations: ["غياب السجلات لا يثبت غياب الشكاوى أو انقطاع التوريد."],
+        drilldownFilters: { facility, ...classificationIdFilter(classKey), ...filters },
+        firstDetectedAt: detectedAt, lastDetectedAt: detectedAt, detectorVersion: DETECTOR_VERSION,
+      }));
+    }
+    return null;
+  }
+  if (trendCurrent.pattern === "INSUFFICIENT_DATA") return null;
+
+  const facilityTotalCurrent = facilityTotalSeries[currentIdx];
+  const currentCount = counts[currentIdx];
+
+  const concentration = analyzeClassificationConcentration(
+    {
+      facility,
+      classificationLabel: label,
+      facilityClassificationCount: currentCount,
+      facilityTotal: facilityTotalCurrent,
+      orgWideClassificationCountExcludingFacility:
+        (classificationOrgTotals.get(classKey)?.[currentIdx] ?? 0) - currentCount,
+      orgWideTotalExcludingFacility: (orgTotals[currentIdx] ?? 0) - facilityTotalCurrent,
+    },
+    config
+  );
+
+  const { repeatComplaints, distinctComplainants } = cellComplainantStats(agg);
+  const currentWindowTotal = counts.slice(windowStartIndex).reduce((sum, v) => sum + v, 0);
+  const repeatRatePercent = currentWindowTotal > 0 ? (repeatComplaints / currentWindowTotal) * 100 : 0;
+
+  return {
+    facility,
+    classKey,
+    label,
+    counts,
+    trendCurrent,
+    concentration,
+    cell: agg.periods.get(currentIdx),
+    currentCount,
+    facilityTotalCurrent,
+    repeatRatePercent,
+    distinctComplainants,
+    unobservedPeriods,
+  };
+}
+
+function collectWindowCells(ctx: WindowContext): CellCollection {
+  const collection: CellCollection = {
+    cellWork: [], coverageFindings: [], currentSnapshots: [], crossFacilityChangesCurrent: [],
+    compositionInputsByFacility: new Map(), multiIssueSignals: [],
+  };
+  const { byFacility, facilityTotals, totalPeriods, previousIdx } = ctx;
   for (const [facility, classMap] of byFacility) {
     const facilityTotalSeries = facilityTotals.get(facility) ?? new Array<number>(totalPeriods).fill(0);
-    const facilityCompositionList: { label: string; currentCount: number; previousCount: number }[] = [];
-
+    const compositionList: CompositionItem[] = [];
     for (const [classKey, agg] of classMap) {
-      const { label } = agg;
-      const counts = countsFor(agg, totalPeriods);
-      const trendCurrent = classifyTrend(counts.slice(1), config, periodUnit);
-      if (trendCurrent.pattern === "INSUFFICIENT_DATA") continue;
-
-      const facilityTotalCurrent = facilityTotalSeries[currentIdx];
-      const currentCount = counts[currentIdx];
-      const previousCount = counts[previousIdx] ?? 0;
-
-      const concentration = analyzeClassificationConcentration(
-        {
-          facility,
-          classificationLabel: label,
-          facilityClassificationCount: currentCount,
-          facilityTotal: facilityTotalCurrent,
-          orgWideClassificationCountExcludingFacility:
-            (classificationOrgTotals.get(classKey)?.[currentIdx] ?? 0) - currentCount,
-          orgWideTotalExcludingFacility: (orgTotals[currentIdx] ?? 0) - facilityTotalCurrent,
-        },
-        config
-      );
-
-      const { repeatComplaints, distinctComplainants } = cellComplainantStats(agg);
-      const currentWindowTotal = counts.slice(1).reduce((sum, v) => sum + v, 0);
-      const repeatRatePercent = currentWindowTotal > 0 ? (repeatComplaints / currentWindowTotal) * 100 : 0;
-
-      cellWork.push({
-        facility,
-        classKey,
-        label,
-        counts,
-        trendCurrent,
-        concentration,
-        cell: agg.periods.get(currentIdx),
-        currentCount,
-        facilityTotalCurrent,
-        repeatRatePercent,
-        distinctComplainants,
-      });
-
-      crossFacilityChangesCurrent.push({ facility, classificationLabel: label, currentCount, previousCount });
-      facilityCompositionList.push({ label, currentCount, previousCount });
-      multiIssueSignals.push({
-        facility,
-        classificationLabel: label,
-        isNegativeTrend: isNegativeTrend(trendCurrent.pattern),
-        streakPeriods: trendCurrent.streakPeriods,
-        sharePercent: concentration?.facilitySharePercent ?? 0,
+      const work = prepareCellWork(ctx, collection, facility, classKey, agg, facilityTotalSeries);
+      if (!work) continue;
+      const { label, currentCount, trendCurrent, concentration } = work;
+      const previousCount = work.counts[previousIdx] ?? 0;
+      collection.cellWork.push(work);
+      if (facilityTotalSeries[previousIdx] > 0) {
+        collection.crossFacilityChangesCurrent.push({ facility, classificationId: classKey, classificationLabel: label, currentCount, previousCount });
+      }
+      compositionList.push({ label, currentCount, previousCount });
+      collection.multiIssueSignals.push({
+        facility, classificationLabel: label, isNegativeTrend: isNegativeTrend(trendCurrent.pattern),
+        streakPeriods: trendCurrent.streakPeriods, sharePercent: concentration?.facilitySharePercent ?? 0,
       });
     }
-
-    compositionInputsByFacility.set(facility, facilityCompositionList);
+    collection.compositionInputsByFacility.set(facility, compositionList);
   }
+  return collection;
+}
 
-  // ---- Cross-facility spread, composition shift, multi-issue (need the full cell list first) ----
-  const crossFacilitySpread = detectCrossFacilitySpread(crossFacilityChangesCurrent, config);
-  const spreadByClassification = new Map(crossFacilitySpread.map((s) => [s.classificationLabel, s]));
-
+function collectCompositionShifts(ctx: WindowContext, compositionInputsByFacility: CellCollection["compositionInputsByFacility"]) {
+  const { facilityTotals, currentIdx, previousIdx, config } = ctx;
   const compositionShifts: CompositionShiftResult[] = [];
   for (const [facility, classifications] of compositionInputsByFacility) {
     const facilityTotalSeries = facilityTotals.get(facility) ?? [];
@@ -362,225 +432,176 @@ export function computePatternFindings(
     if (shift) compositionShifts.push(shift);
   }
 
-  const multiIssueFacilities = detectMultiIssueFacilities(multiIssueSignals, config);
-  const multiIssueByFacility = new Map(multiIssueFacilities.map((f) => [f.facility, f]));
+  return compositionShifts;
+}
 
-  // ---- Repeat complainant + mass complaint findings (facility-wide, spec §1/§7) ----
-  const complainantRecords: ComplainantRecord[] = series.records
-    .filter((r) => !isTechnicalDuplicate(r))
-    .map((r) => {
-      const { key, label } = classificationKeyOf(r);
-      return {
-        complaintId: r.complaintId,
-        complainantIdentifier: r.complainantIdentifier,
-        facility: r.facility,
-        classificationId: key === UNCLASSIFIED_KEY ? null : key,
-        classificationName: key === UNCLASSIFIED_KEY ? null : label,
-        subject: r.subject,
-        periodIndex: r.periodIndex,
-        isPotentialDuplicate: r.isPotentialDuplicate,
-        duplicateOfId: r.duplicateOfId,
-      };
-    });
+function buildClassificationFinding(ctx: WindowContext, work: CellWork,
+  spread: ReturnType<typeof detectCrossFacilitySpread>[number] | undefined,
+  multiIssue: ReturnType<typeof detectMultiIssueFacilities>[number] | undefined,
+  currentSnapshots: PatternSnapshot[]): AnalyticalFinding | null {
+  const { config, windowPeriods, previousIdx, filters, detectedAt } = ctx;
+  const { facility, classKey, label, counts, trendCurrent, concentration, cell, currentCount, repeatRatePercent, distinctComplainants, unobservedPeriods } = work;
+  const key = cellKey(facility, classKey);
+  const classificationId = classKey === UNCLASSIFIED_KEY ? null : classKey;
 
-  const windowFacilityTotals = new Map<string, number>();
-  for (const [facility, totals] of facilityTotals) {
-    windowFacilityTotals.set(facility, totals.slice(1).reduce((sum, v) => sum + v, 0));
-  }
+  const chronic = evaluateChronicIssue(
+    { trend: trendCurrent, repeatRatePercent, distinctComplainants, concentrationDeltaPercent: concentration?.deltaPercent ?? 0 },
+    config
+  );
 
-  const repeatSummaries = detectRepeatComplainants(complainantRecords, windowFacilityTotals, config);
-  const massComplaints = detectMassComplaints(complainantRecords, config);
+  const priority = computePriorityScore(
+    {
+      currentValue: currentCount,
+      changeRatePercent: trendCurrent.overallChangePercent,
+      hasSufficientVolume: currentCount >= config.minComplaintsForSignal,
+      streakPeriods: trendCurrent.streakPeriods,
+      windowPeriods,
+      repeatRatePercent,
+      distinctComplainants,
+      concentrationDeltaPercent: concentration?.deltaPercent ?? 0,
+      affectedClassificationsCount: multiIssue?.affectedClassificationCount ?? 0,
+      isRelapse: trendCurrent.pattern === "RELAPSE_AFTER_IMPROVEMENT",
+      crossFacilityAffectedCount: spread?.affectedFacilityCount ?? 0,
+    },
+    config
+  );
 
-  // ---- Priority score + finding construction per cell ----
-  const chronicFindings: AnalyticalFinding[] = [];
-  const trendFindings: AnalyticalFinding[] = [];
-  const improvementFindings: AnalyticalFinding[] = [];
-  const currentSnapshots: PatternSnapshot[] = [];
-  const previousSnapshots: PatternSnapshot[] = [];
+  const priorityBand = isNegativeTrend(trendCurrent.pattern) ? priority.band : "LOW";
+  currentSnapshots.push({
+    key, facility, classificationId,
+    classificationLabel: label, pattern: trendCurrent.pattern, priorityBand,
+  });
 
-  for (const work of cellWork) {
-    const { facility, classKey, label, counts, trendCurrent, concentration, cell, currentCount, repeatRatePercent, distinctComplainants } = work;
-    const key = cellKey(facility, classKey);
-    const spread = spreadByClassification.get(label);
-    const multiIssue = multiIssueByFacility.get(facility);
+  const evidenceComplaintIds = cell?.complaintIds ?? [];
+  const drilldownFilters: Record<string, string> = {
+    facility,
+    ...classificationIdFilter(classKey),
+    ...filters,
+  };
+  const previousCount = counts[previousIdx] ?? 0;
+  const coverageLimitations = unobservedPeriods > 0 ? ["بعض الفترات لا تتضمن سجلات للموقع؛ اكتمال التوريد غير مؤكد."] : [];
 
-    const chronic = evaluateChronicIssue(
-      { trend: trendCurrent, repeatRatePercent, distinctComplainants, concentrationDeltaPercent: concentration?.deltaPercent ?? 0 },
-      config
-    );
-
-    const priority = computePriorityScore(
-      {
-        currentValue: currentCount,
-        changeRatePercent: trendCurrent.overallChangePercent,
-        hasSufficientVolume: currentCount >= config.minComplaintsForSignal,
+  const chronicConfidence = currentCount >= config.minComplaintsForSignal * 2 && unobservedPeriods === 0 ? "HIGH" : "MEDIUM";
+  const signalConfidence = currentCount >= config.minComplaintsForSignal ? "MEDIUM" : "LOW";
+  const trendLimitations = currentCount < config.minComplaintsForSignal
+    ? [...coverageLimitations, "الحجم الحالي أقل من الحد الأدنى المعتمد للإشارة؛ يعرض للمتابعة فقط."]
+    : coverageLimitations;
+  if (chronic.isChronic) {
+    return buildFinding({
+      id: `chronic_issue:${facility}:${classKey}:${filters.from ?? ""}`,
+      type: "CHRONIC_ISSUE",
+      entityType: "CLASSIFICATION",
+      entityId: classificationId,
+      entityName: `${facility} — ${label}`,
+      currentValue: currentCount,
+      previousValue: previousCount,
+      difference: currentCount - previousCount,
+      changeRate: trendCurrent.overallChangePercent,
+      severity: bandToSeverity(priority.band),
+      priorityScore: priority.score,
+      confidence: chronicConfidence,
+      detectionSource: "QUANTITATIVE",
+      explanation: `${chronic.explanation} (${facility} — ${label}، ${trendCurrent.durationLabel}، ${currentCount} شكوى في الفترة الحالية).`,
+      supportingMetrics: {
+        currentCount,
+        pattern: trendCurrent.pattern,
         streakPeriods: trendCurrent.streakPeriods,
-        windowPeriods: totalPeriods - 1,
-        repeatRatePercent,
+        repeatRatePercent: Math.round(repeatRatePercent * 10) / 10,
         distinctComplainants,
-        concentrationDeltaPercent: concentration?.deltaPercent ?? 0,
-        affectedClassificationsCount: multiIssue?.affectedClassificationCount ?? 0,
-        isRelapse: trendCurrent.pattern === "RELAPSE_AFTER_IMPROVEMENT",
-        crossFacilityAffectedCount: spread?.affectedFacilityCount ?? 0,
+        facilitySharePercent: concentration?.facilitySharePercent ?? null,
+        orgAverageSharePercent: concentration?.orgAverageSharePercent ?? null,
+        periodCounts: JSON.stringify(counts),
+        chronicReasons: JSON.stringify(chronic.reasons),
+        priorityReasons: JSON.stringify(priority.reasons),
       },
-      config
-    );
-
-    const trendPrevious = classifyTrend(counts.slice(0, -1), config, periodUnit);
-    const priorityBand = isNegativeTrend(trendCurrent.pattern) ? priority.band : "LOW";
-    currentSnapshots.push({ key, facility, classificationLabel: label, pattern: trendCurrent.pattern, priorityBand });
-    previousSnapshots.push({
-      key,
-      facility,
-      classificationLabel: label,
-      pattern: trendPrevious.pattern,
-      priorityBand: isNegativeTrend(trendPrevious.pattern) ? "MEDIUM" : "LOW",
+      evidenceComplaintIds,
+      evidenceSpans: [],
+      limitations: coverageLimitations,
+      drilldownFilters,
+      firstDetectedAt: detectedAt,
+      lastDetectedAt: detectedAt,
+      detectorVersion: DETECTOR_VERSION,
     });
-
-    const evidenceComplaintIds = cell?.complaintIds ?? [];
-    const drilldownFilters: Record<string, string> = {
-      facility,
-      ...(classKey !== UNCLASSIFIED_KEY ? { classificationId: classKey } : {}),
-      ...filters,
-    };
-    const previousCount = counts[previousIdx] ?? 0;
-
-    if (chronic.isChronic) {
-      chronicFindings.push(
-        buildFinding({
-          id: `chronic_issue:${facility}:${classKey}:${filters.from ?? ""}`,
-          type: "CHRONIC_ISSUE",
-          entityType: "CLASSIFICATION",
-          entityId: classKey === UNCLASSIFIED_KEY ? null : classKey,
-          entityName: `${facility} — ${label}`,
-          currentValue: currentCount,
-          previousValue: previousCount,
-          difference: currentCount - previousCount,
-          changeRate: trendCurrent.overallChangePercent,
-          severity: bandToSeverity(priority.band),
-          priorityScore: priority.score,
-          confidence: currentCount >= config.minComplaintsForSignal * 2 ? "HIGH" : "MEDIUM",
-          detectionSource: "QUANTITATIVE",
-          explanation: `${chronic.explanation} (${facility} — ${label}، ${trendCurrent.durationLabel}، ${currentCount} شكوى في الفترة الحالية).`,
-          supportingMetrics: {
-            currentCount,
-            pattern: trendCurrent.pattern,
-            streakPeriods: trendCurrent.streakPeriods,
-            repeatRatePercent: Math.round(repeatRatePercent * 10) / 10,
-            distinctComplainants,
-            facilitySharePercent: concentration?.facilitySharePercent ?? null,
-            orgAverageSharePercent: concentration?.orgAverageSharePercent ?? null,
-            periodCounts: JSON.stringify(counts),
-            chronicReasons: JSON.stringify(chronic.reasons),
-            priorityReasons: JSON.stringify(priority.reasons),
-          },
-          evidenceComplaintIds,
-          evidenceSpans: [],
-          limitations: [],
-          drilldownFilters,
-          firstDetectedAt: detectedAt,
-          lastDetectedAt: detectedAt,
-          detectorVersion: DETECTOR_VERSION,
-        })
-      );
-    } else if (isNegativeTrend(trendCurrent.pattern)) {
-      trendFindings.push(
-        buildFinding({
-          id: `trend_pattern:${facility}:${classKey}:${filters.from ?? ""}`,
-          type: "TREND_PATTERN",
-          entityType: "CLASSIFICATION",
-          entityId: classKey === UNCLASSIFIED_KEY ? null : classKey,
-          entityName: `${facility} — ${label}`,
-          currentValue: currentCount,
-          previousValue: previousCount,
-          difference: currentCount - previousCount,
-          changeRate: trendCurrent.overallChangePercent,
-          severity: bandToSeverity(priority.band),
-          priorityScore: priority.score,
-          confidence: currentCount >= config.minComplaintsForSignal ? "MEDIUM" : "LOW",
-          detectionSource: "QUANTITATIVE",
-          explanation: `${trendPatternArabicLabel(trendCurrent.pattern)} في ${label} بـ${facility}: ${trendCurrent.durationLabel}.`,
-          supportingMetrics: {
-            currentCount,
-            pattern: trendCurrent.pattern,
-            streakPeriods: trendCurrent.streakPeriods,
-            periodCounts: JSON.stringify(counts),
-            priorityReasons: JSON.stringify(priority.reasons),
-          },
-          evidenceComplaintIds,
-          evidenceSpans: [],
-          limitations:
-            currentCount < config.minComplaintsForSignal
-              ? ["الحجم الحالي أقل من الحد الأدنى المعتمد للإشارة؛ يعرض للمتابعة فقط."]
-              : [],
-          drilldownFilters,
-          firstDetectedAt: detectedAt,
-          lastDetectedAt: detectedAt,
-          detectorVersion: DETECTOR_VERSION,
-        })
-      );
-    } else if (trendCurrent.pattern === "SUSTAINED_IMPROVEMENT") {
-      // The verified decline only covers the trailing `streakPeriods`
-      // elements of the current window — counts[0] is one period BEFORE that
-      // window even starts and isn't part of what was actually classified as
-      // declining. Using it as "the start" could understate (or, in the
-      // edge case where it happens to equal currentCount, zero out) a real
-      // improvement. The genuine peak-before-decline is the first element of
-      // the verified streak.
-      const improvementStartValue = counts[counts.length - trendCurrent.streakPeriods] ?? counts[0] ?? 0;
-      improvementFindings.push(
-        buildFinding({
-          id: `sustained_improvement:${facility}:${classKey}:${filters.from ?? ""}`,
-          type: "SUSTAINED_IMPROVEMENT",
-          entityType: "CLASSIFICATION",
-          entityId: classKey === UNCLASSIFIED_KEY ? null : classKey,
-          entityName: `${facility} — ${label}`,
-          currentValue: currentCount,
-          previousValue: improvementStartValue,
-          difference: currentCount - improvementStartValue,
-          changeRate: trendCurrent.overallChangePercent,
-          severity: "LOW",
-          priorityScore: 0,
-          confidence: currentCount >= config.minComplaintsForSignal ? "MEDIUM" : "LOW",
-          detectionSource: "QUANTITATIVE",
-          explanation: `تحسن مستدام في ${label} بـ${facility}: من ${improvementStartValue} إلى ${currentCount} (${trendCurrent.durationLabel}).`,
-          supportingMetrics: {
-            startValue: improvementStartValue,
-            currentValue: currentCount,
-            pattern: trendCurrent.pattern,
-            streakPeriods: trendCurrent.streakPeriods,
-            periodCounts: JSON.stringify(counts),
-          },
-          evidenceComplaintIds,
-          evidenceSpans: [],
-          limitations: [],
-          drilldownFilters,
-          firstDetectedAt: detectedAt,
-          lastDetectedAt: detectedAt,
-          detectorVersion: DETECTOR_VERSION,
-        })
-      );
-    }
   }
+  if (isNegativeTrend(trendCurrent.pattern)) {
+    return buildFinding({
+      id: `trend_pattern:${facility}:${classKey}:${filters.from ?? ""}`,
+      type: "TREND_PATTERN",
+      entityType: "CLASSIFICATION",
+      entityId: classificationId,
+      entityName: `${facility} — ${label}`,
+      currentValue: currentCount,
+      previousValue: previousCount,
+      difference: currentCount - previousCount,
+      changeRate: trendCurrent.overallChangePercent,
+      severity: bandToSeverity(priority.band),
+      priorityScore: priority.score,
+      confidence: signalConfidence,
+      detectionSource: "QUANTITATIVE",
+      explanation: `${trendPatternArabicLabel(trendCurrent.pattern)} في ${label} بـ${facility}: ${trendCurrent.durationLabel}.`,
+      supportingMetrics: {
+        currentCount,
+        pattern: trendCurrent.pattern,
+        streakPeriods: trendCurrent.streakPeriods,
+        periodCounts: JSON.stringify(counts),
+        priorityReasons: JSON.stringify(priority.reasons),
+      },
+      evidenceComplaintIds,
+      evidenceSpans: [],
+      limitations: trendLimitations,
+      drilldownFilters,
+      firstDetectedAt: detectedAt,
+      lastDetectedAt: detectedAt,
+      detectorVersion: DETECTOR_VERSION,
+    });
+  }
+  if (trendCurrent.pattern === "SUSTAINED_IMPROVEMENT") {
+    // The verified decline only covers the trailing `streakPeriods`
+    // elements of the current window — counts[0] is one period BEFORE that
+    // window even starts and isn't part of what was actually classified as
+    // declining. Using it as "the start" could understate (or, in the
+    // edge case where it happens to equal currentCount, zero out) a real
+    // improvement. The genuine peak-before-decline is the first element of
+    // the verified streak.
+    const improvementStartValue = counts[counts.length - trendCurrent.streakPeriods] ?? counts[0] ?? 0;
+    return buildFinding({
+      id: `sustained_improvement:${facility}:${classKey}:${filters.from ?? ""}`,
+      type: "SUSTAINED_IMPROVEMENT",
+      entityType: "CLASSIFICATION",
+      entityId: classificationId,
+      entityName: `${facility} — ${label}`,
+      currentValue: currentCount,
+      previousValue: improvementStartValue,
+      difference: currentCount - improvementStartValue,
+      changeRate: evaluateComparison(currentCount, improvementStartValue, true).changeRate,
+      severity: "LOW",
+      priorityScore: 0,
+      confidence: signalConfidence,
+      detectionSource: "QUANTITATIVE",
+      explanation: `تحسن مستدام في ${label} بـ${facility}: من ${improvementStartValue} إلى ${currentCount} (${trendCurrent.durationLabel}).`,
+      supportingMetrics: {
+        startValue: improvementStartValue,
+        currentValue: currentCount,
+        overallWindowChangePercent: trendCurrent.overallChangePercent,
+        pattern: trendCurrent.pattern,
+        streakPeriods: trendCurrent.streakPeriods,
+        periodCounts: JSON.stringify(counts),
+      },
+      evidenceComplaintIds,
+      evidenceSpans: [],
+      limitations: coverageLimitations,
+      drilldownFilters,
+      firstDetectedAt: detectedAt,
+      lastDetectedAt: detectedAt,
+      detectorVersion: DETECTOR_VERSION,
+    });
+  }
+  return null;
+}
 
-  // Snapshot BEFORE the display cap below — this is the operational-practices
-  // selector's own source, never returned to a report/API consumer (see
-  // PatternFindingsComputation / computePatternFindingsWithOperationalPracticeSource).
-  const operationalPracticeFindings: AnalyticalFinding[] = [
-    ...chronicFindings,
-    ...trendFindings,
-    ...improvementFindings,
-  ].toSorted((a, b) => b.priorityScore - a.priorityScore);
-  if (operationalPracticeSink) operationalPracticeSink.findings = operationalPracticeFindings;
 
-  const sortedChronicFindings = chronicFindings.toSorted((a, b) => b.priorityScore - a.priorityScore);
-  const sortedTrendFindings = trendFindings.toSorted((a, b) => b.priorityScore - a.priorityScore);
-  const findings: AnalyticalFinding[] = [
-    ...sortedChronicFindings.slice(0, MAX_FINDINGS_PER_TYPE),
-    ...sortedTrendFindings.slice(0, MAX_FINDINGS_PER_TYPE),
-    ...improvementFindings.slice(0, MAX_FINDINGS_PER_TYPE),
-  ];
-
+function appendWingFindings(ctx: WindowContext, cellWork: CellWork[], findings: AnalyticalFinding[]) {
+  const { config, filters, detectedAt } = ctx;
   // ---- Wing concentration ----
   for (const work of cellWork) {
     if (!work.cell) continue;
@@ -630,8 +651,42 @@ export function computePatternFindings(
     );
   }
 
-  // ---- Repeat complainant + mass complaint ----
-  for (const summary of repeatSummaries.slice(0, MAX_FINDINGS_PER_TYPE)) {
+}
+
+function appendRepeatFindings(ctx: WindowContext, findings: AnalyticalFinding[]) {
+  const { series, config, windowStartIndex, facilityTotals } = ctx;
+  const complainantRecords: ComplainantRecord[] = series.records
+    .filter((r) => !isTechnicalDuplicate(r))
+    .map((r) => {
+      const { key, label } = classificationKeyOf(r);
+      return {
+        complaintId: r.complaintId,
+        complainantIdentifier: r.complainantIdentifier,
+        facility: r.facility,
+        classificationId: key === UNCLASSIFIED_KEY ? null : key,
+        classificationName: key === UNCLASSIFIED_KEY ? null : label,
+        subject: r.subject,
+        periodIndex: r.periodIndex,
+        isPotentialDuplicate: r.isPotentialDuplicate,
+        duplicateOfId: r.duplicateOfId,
+      };
+    });
+
+  const windowFacilityTotals = new Map<string, number>();
+  for (const [facility, totals] of facilityTotals) {
+    windowFacilityTotals.set(facility, totals.slice(windowStartIndex).reduce((sum, v) => sum + v, 0));
+  }
+
+  const repeatSummaries = detectRepeatComplainants(complainantRecords.filter((record) => record.periodIndex >= windowStartIndex), windowFacilityTotals, config);
+  const massComplaints = detectMassComplaints(complainantRecords, config);
+
+  appendRepeatSummaries(ctx, repeatSummaries, findings);
+  appendMassComplaintFindings(ctx, massComplaints, findings);
+}
+
+function appendRepeatSummaries(ctx: WindowContext, repeatSummaries: ReturnType<typeof detectRepeatComplainants>, findings: AnalyticalFinding[]) {
+  const { series, config, windowStartIndex, filters, detectedAt } = ctx;
+  for (const summary of repeatSummaries) {
     findings.push(
       buildFinding({
         id: `repeat_complainant:${summary.facility}:${filters.from ?? ""}`,
@@ -667,7 +722,7 @@ export function computePatternFindings(
         evidenceComplaintIds: summary.topEntries.flatMap((e) => e.complaintIds).slice(0, MAX_EVIDENCE_IDS),
         evidenceSpans: [],
         limitations: ["الشكاوى المكررة تقنياً الناتجة عن الاستيراد مستبعدة من هذا التحليل."],
-        drilldownFilters: { facility: summary.facility, ...filters },
+        drilldownFilters: { facility: summary.facility, ...filters, from: series.periods[windowStartIndex].from.toISOString().slice(0, 10) },
         firstDetectedAt: detectedAt,
         lastDetectedAt: detectedAt,
         detectorVersion: DETECTOR_VERSION,
@@ -675,9 +730,12 @@ export function computePatternFindings(
     );
   }
 
+}
+
+function appendMassComplaintFindings(ctx: WindowContext, massComplaints: ReturnType<typeof detectMassComplaints>, findings: AnalyticalFinding[]) {
+  const { config, currentIdx, filters, detectedAt } = ctx;
   for (const mass of massComplaints) {
     if (mass.periodIndex !== currentIdx) continue;
-    if (findings.filter((f) => f.type === "MASS_COMPLAINT").length >= MAX_FINDINGS_PER_TYPE) break;
     findings.push(
       buildFinding({
         id: `mass_complaint:${mass.facility}:${mass.topicLabel}:${filters.from ?? ""}`,
@@ -710,14 +768,18 @@ export function computePatternFindings(
     );
   }
 
+}
+
+function appendSpreadFindings(ctx: WindowContext, crossFacilitySpread: ReturnType<typeof detectCrossFacilitySpread>, findings: AnalyticalFinding[]) {
+  const { config, filters, detectedAt } = ctx;
   // ---- Cross-facility spread ----
-  for (const spread of crossFacilitySpread.slice(0, MAX_FINDINGS_PER_TYPE)) {
+  for (const spread of crossFacilitySpread) {
     findings.push(
       buildFinding({
-        id: `cross_facility_spread:${spread.classificationLabel}:${filters.from ?? ""}`,
+        id: `cross_facility_spread:${spread.classificationId ?? spread.classificationLabel}:${filters.from ?? ""}`,
         type: "CROSS_FACILITY_SPREAD",
         entityType: "CLASSIFICATION",
-        entityId: null,
+        entityId: spread.classificationId === UNCLASSIFIED_KEY ? null : spread.classificationId ?? null,
         entityName: spread.classificationLabel,
         currentValue: spread.totalComplaints,
         previousValue: spread.totalComplaints - spread.changeFromPrevious,
@@ -733,11 +795,12 @@ export function computePatternFindings(
           totalComplaints: spread.totalComplaints,
           changeFromPrevious: spread.changeFromPrevious,
           topContributingFacilities: JSON.stringify(spread.topContributingFacilities.map((f) => f.facility)),
+          affectedFacilities: JSON.stringify(spread.affectedFacilities),
         },
         evidenceComplaintIds: [],
         evidenceSpans: [],
         limitations: [],
-        drilldownFilters: { ...filters },
+        drilldownFilters: { ...filters, ...(spread.classificationId && spread.classificationId !== UNCLASSIFIED_KEY ? { classificationId: spread.classificationId } : {}) },
         firstDetectedAt: detectedAt,
         lastDetectedAt: detectedAt,
         detectorVersion: DETECTOR_VERSION,
@@ -745,6 +808,10 @@ export function computePatternFindings(
     );
   }
 
+}
+
+function appendCompositionFindings(ctx: WindowContext, compositionShifts: CompositionShiftResult[], findings: AnalyticalFinding[]) {
+  const { filters, detectedAt } = ctx;
   // ---- Composition shift ----
   for (const shift of compositionShifts) {
     findings.push(
@@ -781,8 +848,12 @@ export function computePatternFindings(
     );
   }
 
+}
+
+function appendMultiIssueFindings(ctx: WindowContext, multiIssueFacilities: ReturnType<typeof detectMultiIssueFacilities>, findings: AnalyticalFinding[]) {
+  const { config, filters, detectedAt } = ctx;
   // ---- Multi-issue facility ----
-  for (const multi of multiIssueFacilities.slice(0, MAX_FINDINGS_PER_TYPE)) {
+  for (const multi of multiIssueFacilities) {
     findings.push(
       buildFinding({
         id: `multi_issue_facility:${multi.facility}:${filters.from ?? ""}`,
@@ -814,25 +885,56 @@ export function computePatternFindings(
     );
   }
 
-  const sortedFindings = findings.toSorted((a, b) => b.priorityScore - a.priorityScore);
-  return sortedFindings;
 }
 
-/**
- * Same single engine run computePatternFindings always performs (never
- * executed twice) — captures the uncapped CLASSIFICATION-scoped findings via
- * the sink out-parameter above and pairs them with the exact same capped
- * display findings computePatternFindings itself would return for this
- * series. See PatternFindingsComputation.
- */
+function computeWindowFindings(
+  series: PatternSeries,
+  config: PatternAnalysisConfig,
+  periodUnit: PeriodUnit,
+  windowStartIndex: number
+): PatternFindingsComputation {
+  if (series.periods.length - windowStartIndex < config.minPeriodsForContinuity) {
+    return { findings: [], allFindings: [], operationalPracticeFindings: [], snapshots: [], spreading: [] };
+  }
+  const ctx = createWindowContext(series, config, periodUnit, windowStartIndex);
+  const collection = collectWindowCells(ctx);
+  const { cellWork, currentSnapshots, coverageFindings } = collection;
+  const crossFacilitySpread = detectCrossFacilitySpread(collection.crossFacilityChangesCurrent, config);
+  const spreadByClassification = new Map(crossFacilitySpread.map((item) => [item.classificationId ?? item.classificationLabel, item]));
+  const compositionShifts = collectCompositionShifts(ctx, collection.compositionInputsByFacility);
+  const multiIssueFacilities = detectMultiIssueFacilities(collection.multiIssueSignals, config);
+  const multiIssueByFacility = new Map(multiIssueFacilities.map((item) => [item.facility, item]));
+  const operationalPracticeFindings = cellWork.flatMap((work) => {
+    const finding = buildClassificationFinding(ctx, work, spreadByClassification.get(work.classKey),
+      multiIssueByFacility.get(work.facility), currentSnapshots);
+    return finding ? [finding] : [];
+  }).toSorted(compareFindingsForDisplay);
+  const findings = [...operationalPracticeFindings, ...coverageFindings];
+  appendWingFindings(ctx, cellWork, findings);
+  appendRepeatFindings(ctx, findings);
+  appendSpreadFindings(ctx, crossFacilitySpread, findings);
+  appendCompositionFindings(ctx, compositionShifts, findings);
+  appendMultiIssueFindings(ctx, multiIssueFacilities, findings);
+  const allFindings = findings.toSorted(compareFindingsForDisplay);
+  return {
+    findings: capPatternFindings(allFindings),
+    allFindings,
+    operationalPracticeFindings,
+    snapshots: currentSnapshots,
+    spreading: crossFacilitySpread.map((spread) => ({
+      classificationId: spread.classificationId === UNCLASSIFIED_KEY ? null : spread.classificationId ?? null,
+      classificationLabel: spread.classificationLabel,
+      facilities: spread.affectedFacilities,
+    })),
+  };
+}
+
 export function computePatternFindingsWithOperationalPracticeSource(
   series: PatternSeries,
   config: PatternAnalysisConfig = PATTERN_ANALYSIS_CONFIG,
   periodUnit: PeriodUnit = "فترة"
 ): PatternFindingsComputation {
-  const sink: OperationalPracticeFindingsSink = { findings: [] };
-  const findings = computePatternFindings(series, config, periodUnit, sink);
-  return { findings, operationalPracticeFindings: sink.findings };
+  return computeWindowFindings(series, config, periodUnit, 1);
 }
 
 /**
@@ -862,42 +964,17 @@ export function computeFacilityCurrentPeriodTotals(
   return result;
 }
 
-/** "What changed since the previous period?" (spec §13). */
+/** Both snapshots use the same detectors and scoring, over equal-duration windows. */
 export function computePeriodChangeDigest(
   series: PatternSeries,
   config: PatternAnalysisConfig = PATTERN_ANALYSIS_CONFIG,
-  periodUnit: PeriodUnit = "فترة"
+  periodUnit: PeriodUnit = "فترة",
+  current = computeWindowFindings(series, config, periodUnit, 1)
 ): PeriodChangeDigest {
-  const totalPeriods = series.periods.length;
-  if (totalPeriods < config.minPeriodsForContinuity + 1) {
-    return buildPeriodChangeDigest([], []);
-  }
-  const byFacility = buildAggregation(series.records);
-  const current: PatternSnapshot[] = [];
-  const previous: PatternSnapshot[] = [];
-
-  for (const [facility, classMap] of byFacility) {
-    for (const [classKey, agg] of classMap) {
-      const counts = countsFor(agg, totalPeriods);
-      const trendCurrent = classifyTrend(counts.slice(1), config, periodUnit);
-      const trendPrevious = classifyTrend(counts.slice(0, -1), config, periodUnit);
-      const key = cellKey(facility, classKey);
-      current.push({
-        key,
-        facility,
-        classificationLabel: agg.label,
-        pattern: trendCurrent.pattern,
-        priorityBand: isNegativeTrend(trendCurrent.pattern) ? "MEDIUM" : "LOW",
-      });
-      previous.push({
-        key,
-        facility,
-        classificationLabel: agg.label,
-        pattern: trendPrevious.pattern,
-        priorityBand: isNegativeTrend(trendPrevious.pattern) ? "MEDIUM" : "LOW",
-      });
-    }
-  }
-
-  return buildPeriodChangeDigest(current, previous);
+  const previousSeries: PatternSeries = {
+    periods: series.periods.slice(0, -1),
+    records: series.records.filter((record) => record.periodIndex < series.periods.length - 1),
+  };
+  const previous = computeWindowFindings(previousSeries, config, periodUnit, 0);
+  return buildPeriodChangeDigest(current.snapshots, previous.snapshots, current.spreading, previous.spreading);
 }
