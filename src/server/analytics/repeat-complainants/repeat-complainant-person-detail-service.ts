@@ -1,12 +1,11 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
 } from "@/server/complaints/complaint-query-service";
 import {
   buildCurrentOperationalFacilityWhere,
-  combineComplaintWhere,
   isFacilityEventEligible,
   loadFacilityOperationalRegistry,
 } from "@/server/facilities/facility-operational-scope-service";
@@ -135,7 +134,7 @@ export async function getRepeatComplainantPersonDetail(
     loadFacilityOperationalRegistry(),
   ]);
   const where: Prisma.ComplaintWhereInput = {
-    ...combineComplaintWhere(buildComplaintWhere(query, now), facilityWhere),
+    ...await resolveComplaintWhere(query, now, facilityWhere),
     complainantIdentifier: identifier,
     ...(facility ? { facility } : {}),
   };

@@ -36,7 +36,9 @@ import {
   loadClosedWithoutClosedAtCount,
 } from "./operational-data-quality-aggregate-service";
 import { getOperationalAnalytics } from "./operational-analytics-service";
-import { listComplaints } from "@/server/complaints/complaint-query-service";
+import { listComplaints, parseComplaintQuery } from "@/server/complaints/complaint-query-service";
+import { fetchScopedRecords } from "@/server/analytics/repeat-complainants/repeat-complainant-analytics-service";
+import { getComplaintKpis } from "@/server/complaints/complaint-kpi-service";
 
 let prisma: PrismaClient | null = null;
 let tempDir: string | null = null;
@@ -277,6 +279,38 @@ async function seed(client: PrismaClient) {
   });
 }
 
+const TRIM_DEPT = "قسم اختبار تطابق الفلاتر";
+const TRIM_REGION = "منطقة اختبار التطابق";
+
+async function seedTrimCases(client: PrismaClient): Promise<void> {
+  const base = {
+    ...NEUTRAL,
+    department: TRIM_DEPT,
+    region: TRIM_REGION,
+    receivedAt: new Date("2026-07-01T08:00:00.000Z"),
+    subject: "شكوى اختبار اصطناعية",
+    sourceOrigin: "قناة",
+    sourceStatus: "مفتوح",
+    sourceActionStatus: "جديد",
+    wingCode: "W1",
+  };
+  await client.complaint.createMany({ data: [
+    { ...base, externalId: "trim-exact" },
+    { ...base, externalId: "trim-padded", sourceOrigin: "\u00a0قناة\u2003", sourceStatus: "\tمفتوح\n", sourceActionStatus: "\ufeffجديد ", wingCode: "\u2003W1\u00a0" },
+    { ...base, externalId: "trim-null", sourceOrigin: null, sourceStatus: null, sourceActionStatus: null, wingCode: null },
+    { ...base, externalId: "trim-empty", sourceOrigin: "", sourceStatus: "", sourceActionStatus: "", wingCode: "" },
+    { ...base, externalId: "trim-unicode-empty", sourceOrigin: "\u00a0\u2003", sourceStatus: "\ufeff", sourceActionStatus: "\t\n", wingCode: " \u2003 " },
+    { ...base, externalId: "trim-internal-space", sourceOrigin: "قن اة" },
+    { ...base, externalId: "trim-zero-width", sourceOrigin: "\u200b" },
+    { ...base, externalId: "trim-literal-wildcards", sourceOrigin: " A%_\\B " },
+    { ...base, externalId: "trim-wildcard-lookalike", sourceOrigin: "AXYB" },
+    { ...base, externalId: "trim-other-field", wingCode: "W2" },
+    { ...base, externalId: "trim-other-region", region: "منطقة أخرى" },
+    { ...base, externalId: "trim-deleted", isDeleted: true },
+    { ...base, externalId: "trim-previous", receivedAt: new Date("2026-06-30T08:00:00.000Z"), sourceOrigin: " قناة " },
+  ] });
+}
+
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "cip-dataquality-agg-"));
   const dbPath = join(tempDir, "test.db");
@@ -285,6 +319,7 @@ beforeAll(async () => {
   prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
   dbHolder.client = prisma;
   await seed(prisma);
+  await seedTrimCases(prisma);
 }, 120_000);
 
 afterAll(async () => {
@@ -326,68 +361,21 @@ describe("getOperationalAnalytics — data quality parity (Issue #63 phase 4)", 
     );
   });
 
-  it("drill-down parity: signal.count matches listComplaints total for signals unaffected by the whitespace gap documented below", async () => {
+  it("drill-down counts match all representable categorical data-quality signals, including padded values", async () => {
     const summary = await getOperationalAnalytics(deptParams(), { now: NOW });
-    const byId = new Map(summary.dataQuality.map((s) => [s.id, s]));
-
-    // wingCode's fixture has no whitespace-only variant, and
-    // closed_without_closed_at's filter (isClosed/hasClosedAt) is
-    // boolean-style, not a categorical value match — neither is affected by
-    // the gap documented in the next test.
-    const exactDrillDownIds = ["missing_wing_code", "closed_without_closed_at"] as const;
-
-    for (const id of exactDrillDownIds) {
-      const signal = byId.get(id)!;
-      const drill = deptParams();
-      for (const [key, value] of Object.entries(signal.drillDownFilters)) {
-        drill.set(key, value);
-      }
-      const list = await listComplaints(drill, { now: NOW });
-      expect(list.pagination.total, id).toBe(signal.count);
-    }
-  });
-
-  it("documents a pre-existing whitespace drill-down gap — not introduced by this migration, not silently fixed here", async () => {
-    // applyCategoricalOrUnspecified (complaint-query-service.ts) has two
-    // branches, both DB-level exact-value comparisons that do not trim:
-    //   - `<field>=__UNSPECIFIED__` -> `{ OR: [{field: null}, {field: ""}] }`
-    //     (does not match a whitespace-only stored value like "   ")
-    //   - `<field>=<value>` -> `where[field] = value`
-    //     (does not match a stored value with extra surrounding whitespace,
-    //     e.g. "value" does not match a stored " value ")
-    // The aggregate signal (via categoricalKey, which trims in Node) groups
-    // by the *trimmed* key, matching the original per-row `emptyStringOrNull`/
-    // `normalizeOperationalLabel` semantics this migration must preserve.
-    // This means the drill-down link under-reports by exactly the
-    // whitespace-padded rows for any signal that relies on categoricalKey's
-    // trimming. This gap already existed for the dimension aggregates
-    // themselves (sourceOrigin/sourceStatus/sourceActionStatus/wingCode,
-    // since PR #62) — this migration did not create it, only surfaced it via
-    // signals that happen to be tested against whitespace-padded fixture
-    // rows. Fixing complaint-query-service.ts is out of scope for this phase
-    // (it is shared by every consumer of these filters, not specific to
-    // data-quality signals) and is not done here without a separate,
-    // reviewed change.
-    const summary = await getOperationalAnalytics(deptParams(), { now: NOW });
-    const byId = new Map(summary.dataQuality.map((s) => [s.id, s]));
-
-    const affectedByOneWhitespacePaddedRow = [
+    const supportedSignals = [
+      "missing_wing_code",
+      "closed_without_closed_at",
       "missing_source_origin",
       "missing_source_status",
       "missing_source_action_status",
       "action_status_vs_closure_mismatch",
     ] as const;
-
-    for (const id of affectedByOneWhitespacePaddedRow) {
-      const signal = byId.get(id)!;
-      const drill = deptParams();
-      for (const [key, value] of Object.entries(signal.drillDownFilters)) {
-        drill.set(key, value);
-      }
+    for (const id of supportedSignals) {
+      const signal = summary.dataQuality.find((entry) => entry.id === id)!;
+      const drill = deptParams(signal.drillDownFilters);
       const list = await listComplaints(drill, { now: NOW });
-      // The aggregate signal count includes the whitespace-padded row; the
-      // drill-down link (DB-level exact/null/"" match) misses it by exactly one.
-      expect(list.pagination.total, id).toBe(signal.count - 1);
+      expect(list.pagination.total, id).toBe(signal.count);
     }
   });
 
@@ -466,5 +454,47 @@ describe("getOperationalAnalytics — data quality query count (actual SQL event
     const largeScopeCount = await countRealQueries(new URLSearchParams());
     expect(smallScopeCount).toBeGreaterThan(0);
     expect(largeScopeCount).toBe(smallScopeCount);
+  });
+});
+
+describe("categorical scope parity on real SQLite", () => {
+  function trimParams(extra: Record<string, string> = {}) {
+    return new URLSearchParams({ department: TRIM_DEPT, region: TRIM_REGION, from: "2026-07-01", to: "2026-07-01", ...extra });
+  }
+
+  it.each(["sourceOrigin", "sourceStatus", "sourceActionStatus", "wingCode"])("matches null, empty and Unicode-whitespace-only %s values", async (field) => {
+    const list = await listComplaints(trimParams({ [field]: OPERATIONAL_UNSPECIFIED }), { now: NOW });
+    expect(list.items.map((item) => item.externalId).sort((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual(["trim-empty", "trim-null", "trim-unicode-empty"]);
+  });
+
+  it("intersects padded categorical values with each other, date/region scopes, pagination and deletions", async () => {
+    const params = trimParams({ sourceOrigin: "قناة", sourceStatus: "مفتوح", sourceActionStatus: "جديد", wingCode: "W1" });
+    const result = await listComplaints(params, { now: NOW });
+    expect(result.items.map((item) => item.externalId).sort((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual(["trim-exact", "trim-padded"]);
+    params.set("pageSize", "1");
+    const first = await listComplaints(params, { now: NOW });
+    params.set("page", "2");
+    const second = await listComplaints(params, { now: NOW });
+    expect(first.pagination.total).toBe(2);
+    expect(second.pagination.total).toBe(2);
+    expect([first.items[0].externalId, second.items[0].externalId].sort((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual(["trim-exact", "trim-padded"]);
+    const kpis = await getComplaintKpis(params, NOW);
+    expect(kpis.volume.total).toBe(2);
+    expect(kpis.trend.previousTotal).toBe(1);
+    const operational = await getOperationalAnalytics(params, { now: NOW });
+    expect(operational.totalInScope).toBe(2);
+    const repeat = await fetchScopedRecords(parseComplaintQuery(params), NOW);
+    expect(repeat.totalComplaintsInScope).toBe(2);
+  });
+
+  it("matches a nonexistent key to nothing, and never turns internal spaces or U+200B into a different bucket", async () => {
+    const absent = await listComplaints(trimParams({ sourceOrigin: "قناة غير موجودة" }));
+    expect(absent.pagination.total).toBe(0);
+    const internal = await listComplaints(trimParams({ sourceOrigin: "قن اة" }));
+    expect(internal.items.map((item) => item.externalId)).toEqual(["trim-internal-space"]);
+    const zeroWidth = await listComplaints(trimParams({ sourceOrigin: "\u200b" }));
+    expect(zeroWidth.items.map((item) => item.externalId)).toEqual(["trim-zero-width"]);
+    const wildcards = await listComplaints(trimParams({ sourceOrigin: "A%_\\B" }));
+    expect(wildcards.items.map((item) => item.externalId)).toEqual(["trim-literal-wildcards"]);
   });
 });

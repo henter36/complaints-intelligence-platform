@@ -238,9 +238,10 @@ async function main(): Promise<void> {
       const { loadAggregatedFreshnessMetrics } = await import(
         "../src/server/analytics/operational/operational-freshness-aggregate-service"
       );
-      const { buildComplaintWhere, parseComplaintQuery } = await import(
+      const { resolveComplaintWhere, parseComplaintQuery } = await import(
         "../src/server/complaints/complaint-query-service"
       );
+      const { buildCurrentOperationalFacilityWhere } = await import("../src/server/facilities/facility-operational-scope-service");
       const dbModule = await import("../src/lib/db");
       benchmarkDb = dbModule.db;
 
@@ -262,8 +263,12 @@ async function main(): Promise<void> {
       // through OperationalAnalyticsSummary). Reuses the same where/now/total
       // getOperationalAnalytics used internally, with its own query counter
       // so it doesn't double-count against `prismaQueries` above.
+      // Resolve categorical variants and the same eligible facility scope
+      // before starting the freshness-only measurement. Scope resolution is
+      // already included in the full-run query/time totals above.
+      const facilityWhere = await buildCurrentOperationalFacilityWhere();
+      const where = await resolveComplaintWhere(parseComplaintQuery(params), BENCHMARK_NOW, facilityWhere);
       const freshnessQueryCounter = installQueryCounter(benchmarkDb as never);
-      const where = buildComplaintWhere(parseComplaintQuery(params), BENCHMARK_NOW);
       const freshnessHeapBefore = process.memoryUsage();
       const freshnessResult = await loadAggregatedFreshnessMetrics({
         where,

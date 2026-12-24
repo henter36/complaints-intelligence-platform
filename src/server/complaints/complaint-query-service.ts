@@ -14,6 +14,7 @@ import {
 } from "@/server/facilities/facility-operational-scope-service";
 import { normalizeFacilityName } from "@/server/facilities/facility-name";
 import { decodeComplainantToken } from "./complainant-token";
+import { categoricalKey, OPERATIONAL_UNSPECIFIED } from "@/lib/analytics/operational-categorical-key";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 25;
@@ -372,7 +373,8 @@ function applyDateFilters(where: Prisma.ComplaintWhereInput, query: ComplaintQue
   if (closedAt) where.closedAt = closedAt;
 }
 
-const OPERATIONAL_UNSPECIFIED = "__UNSPECIFIED__";
+const CATEGORICAL_FIELDS = ["sourceOrigin", "sourceStatus", "sourceActionStatus", "wingCode"] as const;
+type CategoricalField = typeof CATEGORICAL_FIELDS[number];
 
 function applyOperationalScalarFilters(
   where: Prisma.ComplaintWhereInput,
@@ -419,7 +421,7 @@ function applyOperationalScalarFilters(
 
 function applyCategoricalOrUnspecified(
   where: Prisma.ComplaintWhereInput,
-  field: "sourceOrigin" | "sourceStatus" | "sourceActionStatus" | "wingCode",
+  field: CategoricalField,
   value: string | undefined
 ): void {
   if (!value) return;
@@ -428,6 +430,61 @@ function applyCategoricalOrUnspecified(
     return;
   }
   where[field] = value;
+}
+
+/**
+ * Resolve raw variants using SQL GROUP BY, not per-complaint reads or IDs.
+ * The identical categoricalKey used by the aggregates trims every ECMAScript
+ * whitespace code point (not just ASCII spaces as SQLite trim() does).
+ * Resolve only the selected fields and only inside the noncategorical scope.
+ */
+async function resolveCategoricalPredicate(
+  field: CategoricalField,
+  selectedKey: string,
+  scope: Prisma.ComplaintWhereInput
+): Promise<Prisma.ComplaintWhereInput> {
+  // LIKE is only a candidate prefilter for ordinary labels. Wildcards and
+  // escape characters must never change bucket identity.
+  const canPrefilter = selectedKey !== OPERATIONAL_UNSPECIFIED && !/[%_\\]/.test(selectedKey);
+  const candidateWhere = canPrefilter
+    ? combineComplaintWhere(scope, { [field]: { contains: selectedKey } })
+    : scope;
+  const groups = await db.complaint.groupBy({
+    by: [field],
+    where: candidateWhere,
+  });
+  const rawValues: string[] = [];
+  let matchesNull = false;
+  for (const group of groups) {
+    const raw = group[field];
+    if (categoricalKey(raw) !== selectedKey) continue;
+    if (raw === null) matchesNull = true;
+    else rawValues.push(raw);
+  }
+  if (!matchesNull) return { [field]: { in: rawValues } };
+  if (rawValues.length === 0) return { [field]: null };
+  return { OR: [{ [field]: null }, { [field]: { in: rawValues } }] };
+}
+
+/**
+ * Use this entrypoint for requests that accept operational categorical filters.
+ * The pure buildComplaintWhere remains available to noncategorical report and
+ * pattern builders. Zero additional DB queries without categorical selections,
+ * and at most one grouped lookup per selected dimension otherwise.
+ */
+export async function resolveComplaintWhere(
+  query: ComplaintQuery,
+  now = new Date(),
+  additionalScope: Prisma.ComplaintWhereInput = {}
+): Promise<Prisma.ComplaintWhereInput> {
+  const baseQuery = { ...query };
+  for (const field of CATEGORICAL_FIELDS) baseQuery[field] = undefined;
+  const scope = combineComplaintWhere(buildComplaintWhere(baseQuery, now), additionalScope);
+  const predicates = await Promise.all(CATEGORICAL_FIELDS.flatMap((field) => {
+    const selectedKey = query[field];
+    return selectedKey ? [resolveCategoricalPredicate(field, selectedKey, scope)] : [];
+  }));
+  return combineComplaintWhere(scope, predicates.length > 0 ? { AND: predicates } : {});
 }
 
 function applyTextSearch(where: Prisma.ComplaintWhereInput, search?: string): void {
@@ -518,14 +575,13 @@ export async function listComplaints(
 ): Promise<ComplaintListResult> {
   const query = parseComplaintQuery(params);
   const now = options.now ?? new Date();
-  const baseWhere = buildComplaintWhere(query, now);
   let facilityWhere: Prisma.ComplaintWhereInput = {};
   if (query.operationalScope === "current") {
     facilityWhere = await buildCurrentOperationalFacilityWhere();
   } else if (query.operationalScope === "historical") {
     facilityWhere = await buildHistoricalOperationalFacilityWhere();
   }
-  const where = combineComplaintWhere(baseWhere, facilityWhere);
+  const where = await resolveComplaintWhere(query, now, facilityWhere);
   const pageSize = options.limit ? Math.min(options.limit, EXPORT_LIMIT) : query.pageSize;
   const skip = (query.page - 1) * query.pageSize;
 

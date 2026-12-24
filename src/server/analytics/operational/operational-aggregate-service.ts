@@ -1,5 +1,7 @@
 import type { ComplaintStatus, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { categoricalKey } from "@/lib/analytics/operational-categorical-key";
+export { categoricalKey } from "@/lib/analytics/operational-categorical-key";
 import { buildCurrentlyLateWhere } from "@/server/complaints/complaint-query-service";
 import {
   CLOSED_COMPLAINT_STATUSES,
@@ -44,14 +46,6 @@ type LateGroupRow = {
   dimensionValue: string | null;
   count: number;
 };
-
-function emptyStringOrNull(value: string | null | undefined): boolean {
-  return value == null || value.trim() === "";
-}
-
-export function categoricalKey(value: string | null | undefined): string {
-  return emptyStringOrNull(value) ? OPERATIONAL_UNSPECIFIED : value!.trim();
-}
 
 export function categoricalLabel(key: string): string {
   return key === OPERATIONAL_UNSPECIFIED ? OPERATIONAL_UNSPECIFIED_LABEL : key;

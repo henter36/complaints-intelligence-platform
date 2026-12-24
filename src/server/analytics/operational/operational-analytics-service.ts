@@ -1,7 +1,7 @@
 import type { ComplaintStatus, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
 } from "@/server/complaints/complaint-query-service";
 import { CLOSED_COMPLAINT_STATUSES } from "@/server/complaints/status";
@@ -34,7 +34,6 @@ import {
 } from "./operational-analytics-types";
 import {
   buildCurrentOperationalFacilityWhere,
-  combineComplaintWhere,
 } from "@/server/facilities/facility-operational-scope-service";
 
 const LONG_ACTION_TAKEN_CHARS = 80;
@@ -577,14 +576,11 @@ export async function getOperationalAnalytics(
 
   const query = parseComplaintQuery(params);
   const facilityWhere = await buildCurrentOperationalFacilityWhere();
-  const where = combineComplaintWhere(buildComplaintWhere(query, now), facilityWhere);
   const prevParams = previousPeriodParams(params);
-  const previousWhere = prevParams
-    ? combineComplaintWhere(
-        buildComplaintWhere(parseComplaintQuery(prevParams), now),
-        facilityWhere
-      )
-    : null;
+  const [where, previousWhere] = await Promise.all([
+    resolveComplaintWhere(query, now, facilityWhere),
+    prevParams ? resolveComplaintWhere(parseComplaintQuery(prevParams), now, facilityWhere) : Promise.resolve(null),
+  ]);
 
   const aggregatedPromise = loadAggregatedOperationalDimensions({ where, previousWhere, now });
   const residualPromise = timed(() =>

@@ -2,13 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { normalizeArabic } from "@/server/imports/arabic-normalize";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
   type ComplaintQuery,
 } from "@/server/complaints/complaint-query-service";
 import {
   buildCurrentOperationalFacilityWhere,
-  combineComplaintWhere,
   isFacilityEventEligible,
   loadFacilityOperationalRegistry,
 } from "@/server/facilities/facility-operational-scope-service";
@@ -52,7 +51,7 @@ export function toClientPersonRow(person: RepeatPersonRow): RepeatPersonRowForCl
 /**
  * ONE lean `findMany` (no N+1) — mirrors the exact select/eligibility
  * pattern already established by `pattern-period-series-service.ts` and
- * `operational-analytics-service.ts` (`parseComplaintQuery` + `buildComplaintWhere`
+ * `operational-analytics-service.ts` (`parseComplaintQuery` + `resolveComplaintWhere`
  * + current operational facility scope), so this feature never invents a
  * parallel filtering convention.
  */
@@ -101,7 +100,7 @@ export async function fetchScopedRecords(
     buildCurrentOperationalFacilityWhere(),
     loadFacilityOperationalRegistry(),
   ]);
-  const where = combineComplaintWhere(buildComplaintWhere(query, now), facilityWhere);
+  const where = await resolveComplaintWhere(query, now, facilityWhere);
   const rows = await db.complaint.findMany({ where, select: repeatSelect });
 
   const records: RepeatDirectoryRecord[] = [];
@@ -163,7 +162,7 @@ export async function fetchOrgFacilityPresenceCounts(
     loadFacilityOperationalRegistry(),
   ]);
   const where: Prisma.ComplaintWhereInput = {
-    ...combineComplaintWhere(buildComplaintWhere(orgQuery, now), facilityWhere),
+    ...await resolveComplaintWhere(orgQuery, now, facilityWhere),
     complainantIdentifier: { in: [...identifiers] },
   };
   const rows = await db.complaint.findMany({ where, select: presenceSelect });

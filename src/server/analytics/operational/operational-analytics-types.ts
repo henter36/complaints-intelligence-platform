@@ -3,7 +3,7 @@
  * These fields are for analytics/filters/data-quality only — not reports/PDF/XLSX/CSV.
  */
 
-export const OPERATIONAL_UNSPECIFIED = "__UNSPECIFIED__";
+export { OPERATIONAL_UNSPECIFIED } from "@/lib/analytics/operational-categorical-key";
 export const OPERATIONAL_UNSPECIFIED_LABEL = "غير محدد";
 
 export const DATA_FRESHNESS_BUCKETS = [
