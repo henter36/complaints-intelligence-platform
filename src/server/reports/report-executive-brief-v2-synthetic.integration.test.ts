@@ -127,7 +127,7 @@ describe("PRINT_EXECUTIVE_BRIEF_V2 synthetic SQLite end-to-end", () => {
     const scopedPdf = await renderExecutiveBriefV2Pdf(scoped);
     for (const result of [pdf, scopedPdf]) {
       expect(result.buffer.subarray(0, 4).toString()).toBe("%PDF");
-      expect((result.buffer.toString("binary").match(/\/Type\s*\/Page\s*\/Parent/g) ?? []).length).toBe(4);
+      expect(result.buffer.toString("binary").match(/\/Type\s*\/Page\s*\/Parent/g) ?? []).toHaveLength(4);
       expect(result.warnings.some((warning) => warning.includes("عدد صفحات التقرير"))).toBe(false);
     }
   }, 60_000);
