@@ -78,14 +78,10 @@ jobs:
         run: npm run audit:runtime
 
       - name: Full high vulnerability audit
-        # Dev tooling vulnerabilities (brace-expansion, minimatch, eslint-config-next,
-        # @vitest/coverage-v8, js-yaml, deepmerge-ts via prisma's devDependency-only
-        # CLI/@prisma/config) have no available fix without major breaking upgrades
-        # (deepmerge-ts's fix requires Prisma 7). Runtime audit above is the hard gate
-        # and is unaffected — prisma is a devDependency, so `npm audit --omit=dev`
-        # never sees this subtree. Tracked for resolution when upstream packages
-        # publish fixes (deepmerge-ts: reassess on the next Prisma 6.x patch or when
-        # a Prisma 7 migration is planned).
+        # Full dependency audit includes development and operational tooling.
+        # Runtime audit above remains a hard gate. Assess and track any
+        # outstanding full-audit findings individually; do not assume a CLI
+        # dependency is omitted just because it is declared dev-only.
         run: npm audit --audit-level=high
         continue-on-error: true
 

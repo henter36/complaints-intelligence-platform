@@ -1,8 +1,40 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import OpenAI from "openai";
 import { callOpenAIStructuredWithClient } from "./openai-provider";
 import { logger } from "@/server/logger";
 
 describe("OpenAI structured Responses adapter", () => {
+  it("uses the installed SDK to serialize a strict request and parse its response without network access", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+      id: "resp_test",
+      object: "response",
+      status: "completed",
+      model: "configured-model",
+      output: [{
+        type: "message", id: "msg_test", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: '{"decision":"REVIEW"}', annotations: [] }],
+      }],
+      usage: { input_tokens: 7, output_tokens: 3, total_tokens: 10 },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new OpenAI({
+      apiKey: "local-test-only",
+      baseURL: "https://example.invalid/v1",
+      fetch: fetchMock,
+      maxRetries: 0,
+    });
+    const result = await callOpenAIStructuredWithClient(client, {
+      model: "configured-model", input: "synthetic input", instructions: "instructions",
+      schemaName: "test_schema", schema: { type: "object", additionalProperties: false },
+      timeoutMs: 1_000,
+    });
+    const request = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(request).toMatchObject({ store: false, text: { format: { strict: true } } });
+    expect(result.output).toEqual({ decision: "REVIEW" });
+  });
+
+
   it("parses completed valid JSON using strict schema without stateful features", async () => {
     const create = vi.fn().mockResolvedValue({
       status: "completed",
