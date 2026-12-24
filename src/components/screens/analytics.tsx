@@ -51,6 +51,7 @@ import {
 } from "@/lib/analytics/analytics-api-contract";
 import { OperationalAnalyticsPanel } from "@/components/screens/operational-analytics-panel";
 import { RepeatComplainantsPanel } from "@/components/screens/repeat-complainants-panel";
+import { EarlyWarningPanel } from "@/components/screens/early-warning-panel";
 
 // ---------- Comparison helpers ----------
 
@@ -361,9 +362,17 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filtersError, setFiltersError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState("trends");
+  const [activeTab, setActiveTab] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("analysisTab") === "early-warning" ? "early-warning" : "trends");
   const filterRequestRef = useRef(0);
   const dataRequestRef = useRef(0);
+
+  function changeTab(tab: string) {
+    const params = new URLSearchParams(window.location.search);
+    if (tab === "early-warning") params.set("analysisTab", tab);
+    else params.delete("analysisTab");
+    window.history.replaceState(null, "", `/?${params}`);
+    setActiveTab(tab);
+  }
 
   // Load filter options once. A failure here must never crash the page and
   // must never mask the primary dashboard/analytics error — regions and
@@ -645,7 +654,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
       </div>
 
       {/* ---------- Tabs ---------- */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs value={activeTab} onValueChange={changeTab} className="w-full">
         <TabsList className="h-auto flex-wrap bg-muted/60 p-1">
           <TabsTrigger value="trends" className="gap-1.5">
             <TrendingUp className="h-4 w-4" /> الاتجاهات الزمنية
@@ -661,6 +670,9 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
           </TabsTrigger>
           <TabsTrigger value="patterns" className="gap-1.5">
             <Activity className="h-4 w-4" /> كشف الأنماط
+          </TabsTrigger>
+          <TabsTrigger value="early-warning" className="gap-1.5">
+            <AlertTriangle className="h-4 w-4" /> الإنذار المبكر
           </TabsTrigger>
           <TabsTrigger value="notes" className="gap-1.5">
             <Flame className="h-4 w-4" /> الملاحظات
@@ -1509,6 +1521,10 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
               )}
             </>
           )}
+        </TabsContent>
+
+        <TabsContent value="early-warning" className="mt-4 space-y-4">
+          <EarlyWarningPanel onNavigateToExplorer={onNavigateToExplorer} />
         </TabsContent>
 
         <TabsContent value="operational" className="mt-4 space-y-4">

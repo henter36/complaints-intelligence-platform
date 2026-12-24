@@ -178,6 +178,7 @@ export interface FilterState {
   dataFreshnessBucket: string;
   isLate: boolean;
   isRepeated: boolean;
+  excludeTechnicalDuplicates?: boolean;
   isValidated: boolean;
   aiAnalyzed: boolean;
 }
@@ -203,6 +204,7 @@ const DEFAULT_FILTERS: FilterState = {
   dataFreshnessBucket: "",
   isLate: false,
   isRepeated: false,
+  excludeTechnicalDuplicates: false,
   isValidated: false,
   aiAnalyzed: false,
 };
@@ -335,6 +337,7 @@ function initialFilterState(): FilterState {
     dataFreshnessBucket: params.get("dataFreshnessBucket") ?? "",
     isLate: params.get("isLate") === "true",
     isRepeated: params.get("isRepeated") === "true",
+    excludeTechnicalDuplicates: params.get("excludeTechnicalDuplicates") === "true",
     isValidated: params.get("isValidated") === "true",
     aiAnalyzed: params.get("aiAnalyzed") === "true",
   };
@@ -393,6 +396,7 @@ export function buildComplaintQuery(
   appendFlagParams(params, {
     isLate: filters.isLate,
     isRepeated: filters.isRepeated,
+    excludeTechnicalDuplicates: filters.excludeTechnicalDuplicates === true,
     isValidated: filters.isValidated,
     aiAnalyzed: filters.aiAnalyzed,
   });
@@ -576,7 +580,7 @@ export function countActiveFilters(filters: FilterState): number {
     "wingCode",
     "dataFreshnessBucket",
   ];
-  const flagKeys: Array<keyof FilterState> = ["isLate", "isRepeated", "isValidated"];
+  const flagKeys: Array<keyof FilterState> = ["isLate", "isRepeated", "isValidated", "excludeTechnicalDuplicates"];
   return (
     textKeys.filter((key) => Boolean(filters[key])).length +
     flagKeys.filter((key) => filters[key] === true).length
@@ -890,6 +894,8 @@ export function ComplaintsExplorer() {
               )}
             </div>
           </div>
+
+          {appliedFilters.excludeTechnicalDuplicates && <p className="text-xs text-muted-foreground">النطاق الحالي يستبعد السجلات الموسومة كتكرار تقني.</p>}
 
           {/* Advanced filters */}
           {showAdvanced && (
@@ -1217,6 +1223,11 @@ export function ComplaintsExplorer() {
                     <Copy className="h-3.5 w-3.5 text-amber-500" />
                     الشكاوى المتكررة فقط
                   </Label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox id="filter-exclude-technical-duplicates" checked={filters.excludeTechnicalDuplicates === true}
+                    onCheckedChange={(v) => setFilters((f) => ({ ...f, excludeTechnicalDuplicates: v === true }))} />
+                  <Label htmlFor="filter-exclude-technical-duplicates" className="text-sm cursor-pointer">استبعاد التكرار التقني</Label>
                 </div>
                 <div className="flex items-center gap-2">
                   <Checkbox

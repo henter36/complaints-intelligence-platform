@@ -125,6 +125,7 @@ const querySchema = z.object({
   hasDueDate: booleanSchema,
   hasClassification: booleanSchema,
   isRepeated: booleanSchema,
+  excludeTechnicalDuplicates: booleanSchema,
   isValidated: booleanSchema,
   aiAnalyzed: booleanSchema,
   sortBy: z.string().default(DEFAULT_SORT_BY),
@@ -317,6 +318,10 @@ export function buildComplaintWhere(query: ComplaintQuery, now = new Date()): Pr
   const where: Prisma.ComplaintWhereInput = { isDeleted: false };
   applyIdentityFilters(where, query);
   applyScalarFilters(where, query);
+  if (query.excludeTechnicalDuplicates) {
+    where.isPotentialDuplicate = false;
+    where.duplicateOfId = null;
+  }
   applyDateFilters(where, query);
   applyOperationalScalarFilters(where, query, now);
   applyTextSearch(where, query.search);
