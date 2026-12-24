@@ -17,8 +17,9 @@ import { parsePositiveIntegerParam } from "./query-params";
 import {
   buildRepeatComplainantDirectory,
   buildRepeatComplainantConclusions,
-  buildFacilityScopedPeople,
-  resolveMinComplaintsPerPerson,
+  buildRepeatComplainantExportDirectory,
+  buildRepeatComplainantPeople,
+  type FacilityScopedPersonRow,
   enrichFacilitiesWithPatternSignals,
   isTechnicalDuplicate,
   type RepeatComplainantDirectory,
@@ -218,19 +219,24 @@ export function parseRepeatDirectoryOptions(params: URLSearchParams): RepeatComp
  */
 type EnrichedDirectoryResult = {
   directory: RepeatComplainantDirectory;
-  /** The SAME single-fetch records the directory itself was built from — kept around so a caller (the bulk PDF export) can ALSO derive facility-scoped people from them via `buildFacilityScopedPeople`, without a second DB query (spec: no N+1). */
-  records: RepeatDirectoryRecord[];
-  options: RepeatComplainantDirectoryOptions;
+  /** Already grouped with the directory for bulk PDF; empty for summary. */
+  peopleByFacility: Map<string, FacilityScopedPersonRow[]>;
 };
 
 async function buildEnrichedDirectory(
   params: URLSearchParams,
-  now: Date
+  now: Date,
+  includeFacilityPeople = false
 ): Promise<EnrichedDirectoryResult> {
   const query = parseComplaintQuery(params);
   const options = parseRepeatDirectoryOptions(params);
   const { records, totalComplaintsInScope } = await fetchScopedRecords(query, now);
-  const directory = buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options);
+  const { directory, peopleByFacility } = includeFacilityPeople
+    ? buildRepeatComplainantExportDirectory(records, totalComplaintsInScope, options)
+    : {
+      directory: buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options),
+      peopleByFacility: new Map<string, FacilityScopedPersonRow[]>(),
+    };
 
   // Integration with the existing pattern-analysis engine (spec §16) — reused
   // verbatim, never recomputed. Scoped by the same region filter as the request.
@@ -263,7 +269,7 @@ async function buildEnrichedDirectory(
   const topFacilities = parsePositiveIntegerParam(params.get("topFacilities"), { min: 1, max: 500 });
   if (topFacilities !== undefined) facilities = facilities.slice(0, topFacilities);
 
-  return { directory: { ...directory, facilities }, records, options };
+  return { directory: { ...directory, facilities }, peopleByFacility };
 }
 
 /**
@@ -319,15 +325,14 @@ function sortExportFacilitySections(
 /**
  * Only ever called from the bulk PDF export route. Builds every facility's
  * own people section from the SAME single `records` fetch the summary
- * directory itself is built from (`buildFacilityScopedPeople` — spec: no
+ * directory itself is built from (`buildRepeatComplainantExportDirectory` — spec: no
  * N+1, one query total regardless of how many facilities are in scope).
  */
 export async function getRepeatComplainantExportData(
   params: URLSearchParams,
   now: Date = new Date()
 ): Promise<RepeatComplainantExportData> {
-  const { directory, records, options } = await buildEnrichedDirectory(params, now);
-  const peopleByFacility = buildFacilityScopedPeople(records, resolveMinComplaintsPerPerson(options), options);
+  const { directory, peopleByFacility } = await buildEnrichedDirectory(params, now, true);
 
   const facilitySections: RepeatComplainantExportFacilitySection[] = [];
   for (const facilityRow of directory.facilities) {
@@ -375,10 +380,10 @@ export async function searchRepeatComplainants(
 
   const query = parseComplaintQuery(params);
   const options = parseRepeatDirectoryOptions(params);
-  const { records, totalComplaintsInScope } = await fetchScopedRecords(query, now);
-  const directory = buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options);
+  const { records } = await fetchScopedRecords(query, now);
+  const people = buildRepeatComplainantPeople(records, options);
 
-  const matches = directory.people.filter((person) => {
+  const matches = people.filter((person) => {
     if (person.complainantName && searchKey(person.complainantName).includes(needle)) return true;
     if (person.complainantIdentifierRaw.includes(trimmed)) return true;
     if (searchKey(person.region).includes(needle)) return true;
