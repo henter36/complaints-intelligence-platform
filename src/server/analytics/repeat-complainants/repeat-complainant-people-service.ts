@@ -1,5 +1,5 @@
 import { parseComplaintQuery } from "@/server/complaints/complaint-query-service";
-import { buildRepeatComplainantDirectory, type RepeatPersonRow } from "@/lib/analytics/repeat-complainant-directory";
+import { buildRepeatComplainantPeople, type RepeatPersonRow } from "@/lib/analytics/repeat-complainant-directory";
 import {
   fetchOrgFacilityPresenceCounts,
   fetchScopedRecords,
@@ -70,7 +70,7 @@ function resolveComparator(sortKey: PeopleSortKey, sortOrder: PeopleSortOrder | 
 }
 
 /**
- * Lazy, paginated person list, reusing the SAME `buildRepeatComplainantDirectory`
+ * Lazy, paginated person list, reusing the SAME `buildRepeatComplainantPeople`
  * aggregation as every other repeat-complainant endpoint (spec: never a
  * second engine). Two modes, both org-wide-identity-correct (spec §7 — a
  * transferred person is still one person):
@@ -94,8 +94,8 @@ export async function getRepeatComplainantPeoplePage(
 ): Promise<RepeatComplainantPeoplePage> {
   const query = parseComplaintQuery(params);
   const options = parseRepeatDirectoryOptions(params);
-  const { records, totalComplaintsInScope } = await fetchScopedRecords(query, now);
-  const directory = buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options);
+  const { records } = await fetchScopedRecords(query, now);
+  const repeatedPeople = buildRepeatComplainantPeople(records, options);
 
   // Dedicated param names — see repeat-complainant-analytics-service.ts's
   // parseRepeatDirectoryOptions for why (collision with parseComplaintQuery's
@@ -104,12 +104,12 @@ export async function getRepeatComplainantPeoplePage(
   const sortOrderParam = params.get("peopleSortOrder");
   const sortOrder: PeopleSortOrder | null = sortOrderParam === "asc" || sortOrderParam === "desc" ? sortOrderParam : null;
   const comparator = resolveComparator(sortKey, sortOrder);
-  const sorted = [...directory.people].sort(comparator);
+  repeatedPeople.sort(comparator);
 
   const page = parsePositiveIntegerParam(params.get("peoplePage"), { min: 1, max: 1_000_000, fallback: 1 })!;
   const pageSize = parsePositiveIntegerParam(params.get("peoplePageSize"), { min: 1, max: MAX_PAGE_SIZE, fallback: DEFAULT_PAGE_SIZE })!;
   const start = (page - 1) * pageSize;
-  const pageRows = sorted.slice(start, start + pageSize);
+  const pageRows = repeatedPeople.slice(start, start + pageSize);
 
   const isFacilityScoped = Boolean(query.facility ?? query.facilityId);
   const orgFacilityCounts = isFacilityScoped
@@ -121,5 +121,5 @@ export async function getRepeatComplainantPeoplePage(
     return orgFacilityCounts ? { ...clientRow, orgFacilitiesCount: orgFacilityCounts.get(p.complainantIdentifierRaw) ?? 1 } : clientRow;
   });
 
-  return { people, total: sorted.length, page, pageSize };
+  return { people, total: repeatedPeople.length, page, pageSize };
 }
