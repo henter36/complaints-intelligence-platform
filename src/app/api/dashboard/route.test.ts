@@ -131,10 +131,21 @@ describe("GET /api/dashboard", () => {
         severity: "MEDIUM",
         isRepeated: true,
         isValidated: true,
-        complaintDate: {
-          gte: new Date("2026-07-20"),
-          lt: new Date("2026-08-01T00:00:00.000Z"),
-        },
+        AND: [{ OR: [
+          {
+            complaintDate: {
+              gte: new Date("2026-07-20"),
+              lt: new Date("2026-08-01T00:00:00.000Z"),
+            },
+          },
+          {
+            complaintDate: null,
+            receivedAt: {
+              gte: new Date("2026-07-20"),
+              lt: new Date("2026-08-01T00:00:00.000Z"),
+            },
+          },
+        ] }],
       }),
       select: expect.objectContaining({ complaintDate: true, status: true, receivedAt: true }),
     }));

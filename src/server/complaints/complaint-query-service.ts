@@ -48,13 +48,19 @@ const booleanSchema = z
     return z.NEVER;
   });
 
+const isoCalendarDateSchema = z.iso.date();
+
 const dateSchema = z
   .string()
   .optional()
   .transform((value, ctx) => {
     if (!value) return undefined;
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
+    // JS Date accepts impossible dates such as February 30 by rolling into
+    // the next month. Validate an ISO calendar prefix independently of the
+    // timestamp's offset, while retaining existing non-ISO parsing behavior.
+    const calendarPrefix = /^\d{4}-\d{2}-\d{2}/.exec(value.trim())?.[0];
+    if (Number.isNaN(date.getTime()) || (calendarPrefix && !isoCalendarDateSchema.safeParse(calendarPrefix).success)) {
       ctx.addIssue({ code: "custom", message: "must be a valid date" });
       return z.NEVER;
     }
@@ -298,7 +304,7 @@ function startOfNextUtcDay(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
 }
 
-function dateRange(from?: Date, to?: Date): Prisma.DateTimeNullableFilter | undefined {
+function dateRange(from?: Date, to?: Date): { gte?: Date; lt?: Date } | undefined {
   if (!from && !to) return undefined;
   return {
     ...(from ? { gte: from } : {}),
@@ -351,7 +357,15 @@ function applyScalarFilters(where: Prisma.ComplaintWhereInput, query: ComplaintQ
 
 function applyDateFilters(where: Prisma.ComplaintWhereInput, query: ComplaintQuery): void {
   const complaintDate = dateRange(query.from, query.to);
-  if (complaintDate) where.complaintDate = complaintDate;
+  if (complaintDate) {
+    // Same effective-date policy as report comparisons and pattern analysis:
+    // receivedAt is a fallback only when the recorded complaintDate is absent.
+    // AND isolates this OR from text search and other independent conditions.
+    addAnd(where, { OR: [
+      { complaintDate },
+      { complaintDate: null, receivedAt: complaintDate },
+    ] });
+  }
   const dueDate = dateRange(query.dueFrom, query.dueTo);
   if (dueDate) where.dueDate = dueDate;
   const closedAt = dateRange(query.closedFrom, query.closedTo);

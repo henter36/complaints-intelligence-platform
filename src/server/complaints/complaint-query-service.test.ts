@@ -55,10 +55,31 @@ describe("central complaint query service", () => {
     const parsed = parseComplaintQuery(query("from=2025-09-08&to=2026-07-15"));
     const where = buildComplaintWhere(parsed, new Date("2026-07-30T00:00:00Z"));
 
-    expect(where.complaintDate).toEqual({
+    const bounds = {
       gte: new Date("2025-09-08T00:00:00.000Z"),
       lt: new Date("2026-07-16T00:00:00.000Z"),
-    });
+    };
+    expect(where.AND).toEqual([{ OR: [
+      { complaintDate: bounds },
+      { complaintDate: null, receivedAt: bounds },
+    ] }]);
+  });
+
+  it.each([
+    "from=2026-02-30",
+    "to=2025-02-29",
+    "dueFrom=2026-04-31",
+    "closedTo=2026-02-30T10:00:00Z",
+    "sourceUpdatedFrom=2026-06-31",
+    "sourceModifiedTo=2026-11-31",
+  ])("rejects impossible ISO calendar dates: %s", (value) => {
+    expect(() => parseComplaintQuery(query(value))).toThrow("must be a valid date");
+  });
+
+  it("accepts a genuine leap date and a valid timestamp with offset", () => {
+    expect(parseComplaintQuery(query("from=2024-02-29")).from).toEqual(new Date("2024-02-29"));
+    expect(parseComplaintQuery(query("to=2026-07-01T00:30:00%2B03:00")).to)
+      .toEqual(new Date("2026-06-30T21:30:00Z"));
   });
 
   it("intersects hasClassification=false with explicit classificationId", () => {
