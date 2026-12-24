@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Monitoring } from "./monitoring";
+import { summarizeLeadershipCases } from "@/lib/monitoring/leadership-dashboard";
 import type { MonitoringCase, MonitoringDetail } from "@/lib/monitoring/monitoring-contract";
 
 const record: MonitoringCase = {
@@ -38,6 +39,7 @@ afterEach(() => {
 
 describe("monitoring screen", () => {
   it("shows selected scope, missing coverage, PDF and precise drillthrough", async () => {
+    window.history.replaceState(null, "", "/?screen=monitoring&monitorView=registry");
     const fetchMock = vi.fn(async (url: string) => json(url.includes("/case-1") ? detail : list));
     vi.stubGlobal("fetch", fetchMock);
     const navigate = vi.fn();
@@ -51,6 +53,25 @@ describe("monitoring screen", () => {
     await user.click(screen.getByRole("button", { name: "عرض شكاوى بعد 1" }));
     expect(navigate).toHaveBeenCalledWith({ facility: "سجن أ", classificationId: "c1", from: "2024-06-02", to: "2024-06-08" });
     expect(screen.queryByRole("button", { name: "عرض شكاوى بعد 2" })).not.toBeInTheDocument();
+  });
+
+  it("opens the exact case from the default leadership dashboard", async () => {
+    const dashboard = {
+      ...summarizeLeadershipCases([{
+        id: record.id, title: record.title, facilityId: record.facilityId, facilityName: record.facility.name,
+        region: "الرياض", category: "الصحة", classification: "الرعاية", interventionDate: record.interventionDate,
+        periodDays: record.periodDays, status: detail.impact.status, baselineAverage: detail.impact.baselineAverage,
+        latestCount: detail.impact.latestCount, changePercent: detail.impact.changePercent, completedAfter: detail.impact.completedAfter,
+      }]), options: list.options.facilities, asOf: "2024-07-01T00:00:00Z",
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/dashboard?")) return json(dashboard);
+      return json(url.includes("/case-1") ? detail : list);
+    }));
+    render(<Monitoring onNavigateToExplorer={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "عرض القياس" }));
+    expect(await screen.findByText("مؤشر أولي")).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("caseId")).toBe(record.id);
   });
 
   it("prefills a finding's facility and classification without creating until confirmed", async () => {

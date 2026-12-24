@@ -56,3 +56,41 @@ audit, seed protection, and PDF generation. Unit tests cover the thresholds,
 zero denominator, leap day, and incomplete/nonconsecutive windows.
 No real complaint data is used. Production adoption requires an authorized local
 review of the selected scope and confirmation of actual import coverage.
+
+## Leadership dashboard (phase 2)
+
+The default monitoring view is now **لوحة قياس أثر المعالجات**, with the existing
+registry still available. The region/facility, 7/14/30-day window and
+current/archived filters persist in the page URL. Region/facility rows narrow
+the scope; case rows open the actual record and preserve the original
+period-specific complaint drillthrough. The case-only outcome selector does
+not change the global summary or full-scope PDF export.
+
+- Count *monitoring cases*, not underlying complaints, in every summary,
+  because several case records may reference overlapping cohort windows. Case
+  outcome categories are mutually exclusive. The attention total combines
+  relapse, increase and no clear sustained change. Pending includes early
+  signals, low volume, missing baseline, missing intervention and incomplete
+  follow-up, not evidence of improvement. The number of regions excludes the
+  unspecified-region bucket, which remains visible in the table.
+- Region / facility rankings show numbers of monitored cases requiring
+  attention; the optional decline view ranks by number of sustained-decline
+  cases and then their share of judged cases. These are not rankings of
+  whole-facility performance, rates per population, or causal effects.
+- The selected-case view and dashboard reuse the same period builder, shared
+  complaint predicate and impact evaluator. Dashboard measurement groups by
+  normalized facility, classification and recorded date; null recorded dates
+  use a separate received-date aggregation. Up to 25 unique cohort envelopes
+  per batch and two grouped queries per batch, rather than nine queries per
+  record. Date-only count buckets are reused across overlapping cases.
+- Dashboard and PDF share a single loader in a read transaction. Both are live
+  calculations, so an intervening data correction can change a later export.
+  Export intentionally covers all outcomes and full selected scope, not just
+  the current on-screen page or the case-table outcome filter.
+- Up to 1,000 matching monitoring cases per request. A larger scope fails
+  explicitly with its available filter options; there is no silent truncation
+  or partial ranking. The user can narrow by region, facility or duration.
+- Landscape Arabic PDF includes region results, facility results, up to ten
+  sites with sustained-decline cases, and all selected case results. It wraps
+  long cells, repeats section/table headings across pages and numbers pages.
+  No new DB migration, complaint-writing logic or export permissions.

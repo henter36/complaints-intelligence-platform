@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { MonitoringCaseForm, type MonitoringPrefill } from "./monitoring-case-form";
+import { MonitoringLeadershipDashboard } from "./monitoring-leadership-dashboard";
 import { MonitoringImpactPanel } from "./monitoring-impact-panel";
 import type { MonitoringCase, MonitoringDetail, MonitoringList, MonitoringOptions } from "@/lib/monitoring/monitoring-contract";
 
@@ -24,22 +25,24 @@ const selectClass = "rounded-md border bg-background px-3 py-2 text-sm w-full";
 function initialCaseId(): string | null {
   return typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("caseId");
 }
-function replaceCaseInUrl(id: string | null) {
+function replaceCaseInUrl(id: string | null, archived?: boolean) {
   const params = new URLSearchParams(window.location.search);
   params.delete("facility");
   params.delete("classificationId");
   if (id) params.set("caseId", id);
   else params.delete("caseId");
+  if (archived === true) params.set("monitorCaseArchived", "true");
+  if (archived === false) params.delete("monitorCaseArchived");
   window.history.replaceState(null, "", `/?${params}`);
 }
 
-export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExplorer: (query: Record<string, string>) => void }>) {
+function MonitoringRegistry({ onNavigateToExplorer }: Readonly<{ onNavigateToExplorer: (query: Record<string, string>) => void }>) {
   const [prefill, setPrefill] = useState(initialPrefill);
   const [list, setList] = useState<ListResponse | null>(null);
   const [options, setOptions] = useState<MonitoringOptions | null>(null);
   const [page, setPage] = useState(1);
   const [facility, setFacility] = useState("");
-  const [archived, setArchived] = useState(false);
+  const [archived, setArchived] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("monitorCaseArchived") === "true");
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<string | null>(initialCaseId);
   const [detail, setDetail] = useState<MonitoringDetail | null>(null);
@@ -91,10 +94,10 @@ export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExpl
   function resetList() { replaceCaseInUrl(null); setList(null); setPage(1); setSelected(null); setDetail(null); setDetailError(""); setListError(""); }
   function select(id: string) {
     if (selected === id) return;
-    replaceCaseInUrl(id); setSelected(id); setDetail(null); setDetailError("");
+    replaceCaseInUrl(id, archived); setSelected(id); setDetail(null); setDetailError("");
   }
   function saved(record: MonitoringCase) {
-    replaceCaseInUrl(record.id); setForm(null); setPrefill(null); setArchived(record.archived); setFacility(""); setPage(1); setSelected(record.id); reload();
+    replaceCaseInUrl(record.id, record.archived); setForm(null); setPrefill(null); setArchived(record.archived); setFacility(""); setPage(1); setSelected(record.id); reload();
   }
   const current = detail?.record.id === selected ? detail : null;
   const openForm = form ?? (prefill && options ? { record: null } : null);
@@ -145,4 +148,33 @@ export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExpl
         }} onSaved={saved} />}
     </div>
   );
+}
+
+function initialView(): "dashboard" | "registry" {
+  if (typeof window === "undefined") return "dashboard";
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("caseId") || params.get("monitorView") === "registry" || initialPrefill()) return "registry";
+  return "dashboard";
+}
+
+export function Monitoring({ onNavigateToExplorer }: Readonly<{ onNavigateToExplorer: (query: Record<string, string>) => void }>) {
+  const [view, setView] = useState(initialView);
+  function switchView(next: "dashboard" | "registry", id?: string, archived = false) {
+    const params = new URLSearchParams(window.location.search);
+    params.set("monitorView", next);
+    params.delete("facility"); params.delete("classificationId");
+    if (id) params.set("caseId", id);
+    else params.delete("caseId");
+    if (archived) params.set("monitorCaseArchived", "true");
+    else params.delete("monitorCaseArchived");
+    window.history.pushState(null, "", `/?${params}`);
+    setView(next);
+  }
+  return <div className="space-y-4" dir="rtl">
+    <nav aria-label="أقسام المتابعة" className="flex flex-wrap gap-2">
+      <Button variant={view === "dashboard" ? "default" : "outline"} aria-pressed={view === "dashboard"} onClick={() => { if (view !== "dashboard") switchView("dashboard"); }}>لوحة قياس الأثر</Button>
+      <Button variant={view === "registry" ? "default" : "outline"} aria-pressed={view === "registry"} onClick={() => { if (view !== "registry") switchView("registry"); }}>سجل المتابعات</Button>
+    </nav>
+    {view === "dashboard" ? <MonitoringLeadershipDashboard onOpen={(id, archived) => switchView("registry", id, archived)} /> : <MonitoringRegistry onNavigateToExplorer={onNavigateToExplorer} />}
+  </div>;
 }

@@ -1,9 +1,9 @@
 import { FacilityStatus, type Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { buildComplaintWhere, parseComplaintQuery } from "@/server/complaints/complaint-query-service";
+import { monitoringComplaintWhere, monitoringPeriods } from "./monitoring-measurement";
 import { writeAuditLog } from "@/server/audit/audit-log-service";
-import { buildImpactPeriods, dayText, evaluateImpact } from "@/lib/monitoring/impact-analysis";
+import { dayText, evaluateImpact } from "@/lib/monitoring/impact-analysis";
 import {
   monitoringCreateSchema, monitoringUpdateSchema,
   type MonitoringCase, type MonitoringDetail, type MonitoringFields, type MonitoringList,
@@ -17,16 +17,17 @@ export class MonitoringError extends Error {
   }
 }
 
-const include = {
+export const monitoringInclude = {
   facility: { select: { name: true, region: true, status: true, closedAt: true } },
   classification: { select: { nameAr: true, category: { select: { nameAr: true } } } },
 } satisfies Prisma.MonitoringCaseInclude;
-type RecordRow = Prisma.MonitoringCaseGetPayload<{ include: typeof include }>;
+export type MonitoringRecordRow = Prisma.MonitoringCaseGetPayload<{ include: typeof monitoringInclude }>;
+const include = monitoringInclude;
 const asDay = (date: Date | null) => date ? dayText(date) : null;
 const asDate = (day: string | null) => day ? new Date(day + "T00:00:00.000Z") : null;
 const nullable = (text: string | null) => text?.trim() || null;
 
-function serialize(row: RecordRow): MonitoringCase {
+export function serializeMonitoringCase(row: MonitoringRecordRow): MonitoringCase {
   return {
     id: row.id, facilityId: row.facilityId, classificationId: row.classificationId,
     facility: { name: row.facility.name, region: row.facility.region },
@@ -89,7 +90,7 @@ export async function listMonitoringCases(params: URLSearchParams): Promise<Moni
     }),
     db.monitoringCase.count({ where }),
   ]);
-  return { records: rows.map(serialize), total, page: query.page, pageSize: PAGE_SIZE };
+  return { records: rows.map(serializeMonitoringCase), total, page: query.page, pageSize: PAGE_SIZE };
 }
 
 export async function getMonitoringOptions(): Promise<MonitoringOptions> {
@@ -134,7 +135,7 @@ export async function createMonitoringCase(payload: unknown, actor: string): Pro
       action: "MONITORING_CASE_CREATED", entityType: "MonitoringCase", entityId: row.id, actor,
       metadata: { facilityId: row.facilityId, classificationId: row.classificationId, version: row.version },
     });
-    return serialize(row);
+    return serializeMonitoringCase(row);
   });
 }
 
@@ -158,7 +159,7 @@ export async function updateMonitoringCase(id: string, payload: unknown, actor: 
         measurement: { periodDays: row.periodDays, interventionDate: asDay(row.interventionDate), coverageFrom: asDay(row.coverageFrom), coverageThrough: asDay(row.coverageThrough) },
       },
     });
-    return serialize(row);
+    return serializeMonitoringCase(row);
   });
 }
 
@@ -167,23 +168,11 @@ export async function getMonitoringDetail(id: string, now = new Date()): Promise
   return await db.$transaction(async tx => {
     const row = await tx.monitoringCase.findUnique({ where: { id }, include });
     if (!row) throw new MonitoringError("NOT_FOUND", "المتابعة غير موجودة.", 404);
-    const record = serialize(row);
-    if (!record.interventionDate) return { record, impact: evaluateImpact([]) };
-    const periods = buildImpactPeriods({
-      interventionDate: record.interventionDate, periodDays: record.periodDays,
-      coverageFrom: record.coverageFrom, coverageThrough: record.coverageThrough,
-      // A legacy closed site with no closure date cannot establish comparable coverage.
-      facilityAvailable: row.facility.status === FacilityStatus.ACTIVE || row.facility.closedAt !== null,
-      facilityClosedAt: row.facility.status === FacilityStatus.CLOSED ? row.facility.closedAt?.toISOString() ?? null : null,
-      today: dayText(now),
-    });
+    const record = serializeMonitoringCase(row);
+    const periods = monitoringPeriods(record, row.facility, now);
     const measured = await Promise.all(periods.map(async period => {
       if (period.coverage !== "MEASURABLE") return period;
-      const params = new URLSearchParams({
-        facility: record.facility.name, classificationId: record.classificationId,
-        from: period.from, to: period.to,
-      });
-      const count = await tx.complaint.count({ where: buildComplaintWhere(parseComplaintQuery(params)) });
+      const count = await tx.complaint.count({ where: monitoringComplaintWhere(record, period) });
       return { ...period, count };
     }));
     return { record, impact: evaluateImpact(measured) };
