@@ -119,6 +119,7 @@ export function filterPeriodChangeDigestByScope(
     (!scope.classificationId || item.classificationId === scope.classificationId)
     && item.facilities.some((facility) => facilityMatchesScope(facility, scope, facilityRegionLookup))
   );
+  const fallbackSpread = scope.classificationId ? [] : digest.newlySpreadingClassifications;
   return {
     newProblems: filterDigestSnapshotsByScope(digest.newProblems, scope, facilityRegionLookup),
     continuingProblems: filterDigestSnapshotsByScope(digest.continuingProblems, scope, facilityRegionLookup),
@@ -129,7 +130,7 @@ export function filterPeriodChangeDigestByScope(
     exitedPriorityList: filterDigestSnapshotsByScope(digest.exitedPriorityList, scope, facilityRegionLookup),
     newlySpreadingClassifications: spread
       ? spread.map((item) => item.classificationLabel)
-      : scope.classificationId ? [] : digest.newlySpreadingClassifications,
+      : fallbackSpread,
     newlySpreadingDetails: spread,
   };
 }

@@ -136,6 +136,11 @@ function buildDurationLabel(
   }
 }
 
+function trailingDeclineChangeRate(values: number[], decliningStreak: number, current: number): number | null {
+  const start = values[values.length - decliningStreak];
+  return start === undefined ? null : overallChange(start, current).changeRate;
+}
+
 /**
  * `counts` must be ordered oldest → newest; the last element is the current
  * period. Returns INSUFFICIENT_DATA rather than a guess when the window is
@@ -203,8 +208,7 @@ export function classifyTrend(
 
   // The trailing decline has its own baseline. The window-wide rate remains
   // useful context, but may be zero/null even after a substantial decline.
-  const declineStart = values[values.length - decliningStreak];
-  const declineRate = declineStart === undefined ? null : overallChange(declineStart, current).changeRate;
+  const declineRate = trailingDeclineChangeRate(values, decliningStreak, current);
   // 4. SUSTAINED_IMPROVEMENT — a real, multi-period decline (never a single-period drop).
   if (
     decliningSteps >= config.minSustainedImprovementPeriods &&

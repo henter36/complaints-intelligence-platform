@@ -365,7 +365,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     filterRequestRef.current = requestId;
     const canUpdate = () => !controller.signal.aborted && filterRequestRef.current === requestId;
 
-    (async () => {
+    void (async () => {
       try {
         setFiltersError(null);
         const res = await fetch("/api/filters", { signal: controller.signal });
