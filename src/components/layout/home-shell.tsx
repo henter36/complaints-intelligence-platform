@@ -5,6 +5,8 @@ import { Dashboard } from "@/components/screens/dashboard";
 import { ImportCenter } from "@/components/screens/import-center";
 import { ComplaintsExplorer } from "@/components/screens/complaints-explorer";
 import { Analytics } from "@/components/screens/analytics";
+import { Monitoring } from "@/components/screens/monitoring";
+import { MonitoringNavigationContext } from "@/components/shared/monitoring-navigation-context";
 import { ReportsCenter } from "@/components/screens/reports-center";
 import { ClassificationsManager } from "@/components/screens/classifications-manager";
 import { ImportLog } from "@/components/screens/import-log";
@@ -51,6 +53,10 @@ export function HomeShell({ username }: Readonly<{ username: string }>) {
     setLocationVersion((v) => v + 1);
   }, []);
 
+  const navigateToMonitoring = useCallback((query: Record<string, string>) => {
+    navigateWithFilters("monitoring", query);
+  }, [navigateWithFilters]);
+
   useEffect(() => {
     const applyFromUrl = () => {
       const params = new URLSearchParams(window.location.search);
@@ -82,8 +88,11 @@ export function HomeShell({ username }: Readonly<{ username: string }>) {
             {activeScreen === "import" && <ImportCenter batchId={resumeBatchId} />}
             {activeScreen === "explorer" && <ComplaintsExplorer key={locationVersion} />}
             {activeScreen === "analytics" && (
-              <Analytics onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} />
+              <MonitoringNavigationContext.Provider value={navigateToMonitoring}>
+                <Analytics onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} />
+              </MonitoringNavigationContext.Provider>
             )}
+            {activeScreen === "monitoring" && <Monitoring key={locationVersion} onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} />}
             {activeScreen === "text-risks" && <TextRisks />}
             {activeScreen === "reports" && <ReportsCenter />}
             {activeScreen === "classifications" && <ClassificationsManager />}

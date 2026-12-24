@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef, type ReactNode } from "react";
 import { PageHeader } from "@/components/shared/page-header";
+import { useMonitoringNavigation } from "@/components/shared/monitoring-navigation-context";
 import {
   Card, CardContent, CardHeader, CardTitle, CardDescription,
 } from "@/components/ui/card";
@@ -133,7 +134,11 @@ type FindingCardProps = Readonly<{
  * here is recomputed, and no extra query is made for the timeline.
  */
 function FindingCard({ finding, periods, onNavigateToExplorer }: FindingCardProps) {
+  const onNavigateToMonitoring = useMonitoringNavigation();
   const metrics = finding.supportingMetrics;
+  const { facility, classificationId } = finding.drilldownFilters;
+  const monitoringScope = typeof facility === "string" && facility && typeof classificationId === "string" && classificationId
+    ? { facility, classificationId } : null;
   const streakPeriods = typeof metrics.streakPeriods === "number" ? metrics.streakPeriods : null;
   const repeatRatePercent = typeof metrics.repeatRatePercent === "number" ? metrics.repeatRatePercent : null;
   const sharePercent = typeof metrics.facilitySharePercent === "number" ? metrics.facilitySharePercent : null;
@@ -203,6 +208,10 @@ function FindingCard({ finding, periods, onNavigateToExplorer }: FindingCardProp
           </p>
         )}
 
+        {onNavigateToMonitoring && monitoringScope && (
+          <Button variant="outline" size="sm" className="mt-3 h-7 text-xs ms-2"
+            onClick={() => onNavigateToMonitoring(monitoringScope)}>متابعة السجن والتصنيف</Button>
+        )}
         {onNavigateToExplorer && Object.keys(finding.drilldownFilters).length > 0 && (
           <Button
             variant="outline"
