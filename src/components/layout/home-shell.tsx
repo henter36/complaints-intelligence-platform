@@ -5,6 +5,7 @@ import { Dashboard } from "@/components/screens/dashboard";
 import { ImportCenter } from "@/components/screens/import-center";
 import { ComplaintsExplorer } from "@/components/screens/complaints-explorer";
 import { Analytics } from "@/components/screens/analytics";
+import { Monitoring } from "@/components/screens/monitoring";
 import { ReportsCenter } from "@/components/screens/reports-center";
 import { ClassificationsManager } from "@/components/screens/classifications-manager";
 import { ImportLog } from "@/components/screens/import-log";
@@ -82,8 +83,9 @@ export function HomeShell({ username }: Readonly<{ username: string }>) {
             {activeScreen === "import" && <ImportCenter batchId={resumeBatchId} />}
             {activeScreen === "explorer" && <ComplaintsExplorer key={locationVersion} />}
             {activeScreen === "analytics" && (
-              <Analytics onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} />
+              <Analytics onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} onNavigateToMonitoring={(query) => navigateWithFilters("monitoring", query)} />
             )}
+            {activeScreen === "monitoring" && <Monitoring key={locationVersion} onNavigateToExplorer={(query) => navigateWithFilters("explorer", query)} />}
             {activeScreen === "text-risks" && <TextRisks />}
             {activeScreen === "reports" && <ReportsCenter />}
             {activeScreen === "classifications" && <ClassificationsManager />}

@@ -31,6 +31,9 @@ const nextConfig: NextConfig = {
     "/api/reports/**": [
       "./src/server/reports/assets/**",
     ],
+    "/api/monitoring/**": [
+      "./src/server/reports/assets/fonts/**",
+    ],
     "/api/internal/reports/**": [
       "./src/server/reports/assets/**",
     ],

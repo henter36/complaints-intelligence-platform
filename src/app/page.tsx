@@ -7,6 +7,7 @@ export type ScreenId =
   | "import"
   | "explorer"
   | "analytics"
+  | "monitoring"
   | "text-risks"
   | "reports"
   | "classifications"

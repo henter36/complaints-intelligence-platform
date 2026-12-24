@@ -20,6 +20,11 @@ const baseDate = new Date("2026-07-15T09:00:00.000Z");
 export async function seed(database: PrismaClient = appDb) {
   const db = database;
 
+  // The demo seed is destructive. Refuse before deleting anything if oversight
+  // records exist; their facility/classification references must survive.
+  if (await db.monitoringCase.count() > 0) {
+    throw new Error("Demo seed refused: monitoring records exist. Use a fresh test database.");
+  }
   console.log("Seeding Phase 2 data model...");
 
   await db.auditLog.deleteMany();

@@ -113,6 +113,8 @@ model Facility {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
+  monitoringCases MonitoringCase[]
+
   @@index([status])
   @@index([region])
 }
@@ -151,6 +153,7 @@ model Classification {
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
   complaints   Complaint[]
+  monitoringCases MonitoringCase[]
 
   @@unique([categoryId, nameAr])
   @@index([categoryId])
@@ -856,4 +859,29 @@ model ClassificationTaxonomyRestructureItem {
   @@index([entityType])
   @@index([action])
   @@index([result])
+}
+
+// Oversight record for a facility/classification, separate from complaint status.
+model MonitoringCase {
+  id              String         @id @default(cuid())
+  facilityId      String
+  facility        Facility       @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  classificationId String
+  classification  Classification @relation(fields: [classificationId], references: [id], onDelete: Restrict)
+  title           String
+  intervention    String?
+  interventionDate DateTime?
+  reference       String?
+  notes           String?
+  periodDays      Int            @default(14)
+  coverageFrom    DateTime?
+  coverageThrough DateTime?
+  archivedAt      DateTime?
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([archivedAt, updatedAt])
+  @@index([facilityId, classificationId])
+  @@index([classificationId])
 }

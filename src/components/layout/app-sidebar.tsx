@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   LayoutDashboard,
+  ClipboardList,
   Upload,
   Search,
   BarChart3,
@@ -54,6 +55,7 @@ const menuItems: {
   { id: "import", label: "مركز الاستيراد", icon: Upload, description: "رفع ومعالجة الملفات", group: "البيانات" },
   { id: "explorer", label: "مستكشف الشكاوى", icon: Search, description: "البحث والتصفية", group: "البيانات" },
   { id: "analytics", label: "التحليلات", icon: BarChart3, description: "الاتجاهات والمقارنات", group: "التحليل" },
+  { id: "monitoring", label: "المتابعة وقياس الأثر", icon: ClipboardList, description: "متابعة المشكلات ونتائج التوجيهات", group: "التحليل" },
   { id: "text-risks", label: "مراجعة إشارات الخطر", icon: ShieldCheck, description: "إشارات المخاطر المستخرجة من النص", group: "التحليل" },
   { id: "ai-analysis", label: "التحليل الذكي", icon: Sparkles, description: "تحليل بالذكاء الاصطناعي", group: "التحليل" },
   { id: "reports", label: "مركز التقارير", icon: FileText, description: "إنشاء وتصدير التقارير", group: "التقارير" },

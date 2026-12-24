@@ -123,6 +123,7 @@ type FindingCardProps = Readonly<{
   finding: AnalyticalFinding;
   periods: { from: string; to: string }[];
   onNavigateToExplorer?: (query: Record<string, string>) => void;
+  onNavigateToMonitoring?: (query: Record<string, string>) => void;
 }>;
 
 /**
@@ -132,8 +133,11 @@ type FindingCardProps = Readonly<{
  * Reasons/timeline reuse the engine's own output (spec §4, §5, §8) — nothing
  * here is recomputed, and no extra query is made for the timeline.
  */
-function FindingCard({ finding, periods, onNavigateToExplorer }: FindingCardProps) {
+function FindingCard({ finding, periods, onNavigateToExplorer, onNavigateToMonitoring }: FindingCardProps) {
   const metrics = finding.supportingMetrics;
+  const { facility, classificationId } = finding.drilldownFilters;
+  const monitoringScope = typeof facility === "string" && facility && typeof classificationId === "string" && classificationId
+    ? { facility, classificationId } : null;
   const streakPeriods = typeof metrics.streakPeriods === "number" ? metrics.streakPeriods : null;
   const repeatRatePercent = typeof metrics.repeatRatePercent === "number" ? metrics.repeatRatePercent : null;
   const sharePercent = typeof metrics.facilitySharePercent === "number" ? metrics.facilitySharePercent : null;
@@ -203,6 +207,10 @@ function FindingCard({ finding, periods, onNavigateToExplorer }: FindingCardProp
           </p>
         )}
 
+        {onNavigateToMonitoring && monitoringScope && (
+          <Button variant="outline" size="sm" className="mt-3 h-7 text-xs ms-2"
+            onClick={() => onNavigateToMonitoring(monitoringScope)}>متابعة السجن والتصنيف</Button>
+        )}
         {onNavigateToExplorer && Object.keys(finding.drilldownFilters).length > 0 && (
           <Button
             variant="outline"
@@ -332,9 +340,10 @@ function formatDateShort(d: string): string {
 type AnalyticsProps = Readonly<{
   /** Navigates to the complaints explorer with the given query params applied (spec §6). */
   onNavigateToExplorer?: (query: Record<string, string>) => void;
+  onNavigateToMonitoring?: (query: Record<string, string>) => void;
 }>;
 
-export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
+export function Analytics({ onNavigateToExplorer, onNavigateToMonitoring }: AnalyticsProps = {}) {
   // Filter state
   const [from, setFrom] = useState<string>(daysAgoIso(90));
   const [to, setTo] = useState<string>(todayIso());
@@ -1490,6 +1499,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
                     finding={finding}
                     periods={analytics?.patternAnalysisPeriods ?? []}
                     onNavigateToExplorer={onNavigateToExplorer}
+                    onNavigateToMonitoring={onNavigateToMonitoring}
                   />
                 ))}
               </div>
