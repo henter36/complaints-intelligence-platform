@@ -104,12 +104,12 @@ export async function getRepeatComplainantPeoplePage(
   const sortOrderParam = params.get("peopleSortOrder");
   const sortOrder: PeopleSortOrder | null = sortOrderParam === "asc" || sortOrderParam === "desc" ? sortOrderParam : null;
   const comparator = resolveComparator(sortKey, sortOrder);
-  const sorted = repeatedPeople.sort(comparator);
+  repeatedPeople.sort(comparator);
 
   const page = parsePositiveIntegerParam(params.get("peoplePage"), { min: 1, max: 1_000_000, fallback: 1 })!;
   const pageSize = parsePositiveIntegerParam(params.get("peoplePageSize"), { min: 1, max: MAX_PAGE_SIZE, fallback: DEFAULT_PAGE_SIZE })!;
   const start = (page - 1) * pageSize;
-  const pageRows = sorted.slice(start, start + pageSize);
+  const pageRows = repeatedPeople.slice(start, start + pageSize);
 
   const isFacilityScoped = Boolean(query.facility ?? query.facilityId);
   const orgFacilityCounts = isFacilityScoped
@@ -121,5 +121,5 @@ export async function getRepeatComplainantPeoplePage(
     return orgFacilityCounts ? { ...clientRow, orgFacilitiesCount: orgFacilityCounts.get(p.complainantIdentifierRaw) ?? 1 } : clientRow;
   });
 
-  return { people, total: sorted.length, page, pageSize };
+  return { people, total: repeatedPeople.length, page, pageSize };
 }

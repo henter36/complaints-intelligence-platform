@@ -498,8 +498,10 @@ function buildOrgRepeatedPeople(
 ): { people: RepeatPersonRow[]; orgTypeCountsByIdentifier: Map<string, Map<string, TypeCountEntry>> } {
   const orgTypeCountsByIdentifier = new Map<string, Map<string, TypeCountEntry>>();
   const people: RepeatPersonRow[] = [];
+  // Keep the previous >= comparison's fail-closed behavior for NaN options.
+  if (Number.isNaN(minComplaintsPerPerson)) return { people, orgTypeCountsByIdentifier };
   for (const group of allGroups) {
-    if (!(orgTotalComplaints(group) >= minComplaintsPerPerson)) continue;
+    if (orgTotalComplaints(group) < minComplaintsPerPerson) continue;
     const typeCountsFull = orgTypeCountsFull(group);
     if (!orgTypesMeetThreshold(typeCountsFull, options)) continue;
     orgTypeCountsByIdentifier.set(group.complainantIdentifier, typeCountsFull);
