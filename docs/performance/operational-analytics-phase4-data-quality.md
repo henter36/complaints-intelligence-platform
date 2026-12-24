@@ -134,6 +134,8 @@ confirm no other consumer.
 
 ### A pre-existing whitespace drill-down gap, discovered — not fixed here
 
+**Follow-up:** resolved by the separately reviewed categorical drill-through cycle; see [the implementation and regression coverage](../analytics-categorical-drillthrough-cycle6.md). The discussion below records the original phase 4 behavior.
+
 `applyCategoricalOrUnspecified` (`complaint-query-service.ts`, shared by every `<field>=value` and
 `<field>=__UNSPECIFIED__` filter in the app) does **exact, untrimmed** DB-level comparisons:
 `{ OR: [{field: null}, {field: ""}] }` for `__UNSPECIFIED__`, and `where[field] = value` for a

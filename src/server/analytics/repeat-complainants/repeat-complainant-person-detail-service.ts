@@ -1,18 +1,17 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
 } from "@/server/complaints/complaint-query-service";
 import {
   buildCurrentOperationalFacilityWhere,
-  combineComplaintWhere,
   isFacilityEventEligible,
   loadFacilityOperationalRegistry,
 } from "@/server/facilities/facility-operational-scope-service";
 import { decodeComplainantToken } from "@/server/complaints/complainant-token";
 import {
-  buildRepeatComplainantPeople,
+  buildRepeatComplainantDirectory,
   isTechnicalDuplicate,
   type RepeatPersonRow,
 } from "@/lib/analytics/repeat-complainant-directory";
@@ -116,7 +115,7 @@ export type PersonDetailSortOrder = "desc" | "asc"; // newest-first (default) or
  * facility ("شكاواه في هذا السجن" drilldown — the pre-existing behavior);
  * omit it (`null`) for the org-wide view across every facility this person
  * appears at ("عرض كل شكاوى هذا الشخص"). Either way this reuses the SAME
- * `buildRepeatComplainantPeople` aggregation as the summary/people
+ * `buildRepeatComplainantDirectory` aggregation as the summary/people
  * lists — never a second, hand-rolled definition of totals/pattern/streak.
  */
 export async function getRepeatComplainantPersonDetail(
@@ -135,7 +134,7 @@ export async function getRepeatComplainantPersonDetail(
     loadFacilityOperationalRegistry(),
   ]);
   const where: Prisma.ComplaintWhereInput = {
-    ...combineComplaintWhere(buildComplaintWhere(query, now), facilityWhere),
+    ...await resolveComplaintWhere(query, now, facilityWhere),
     complainantIdentifier: identifier,
     ...(facility ? { facility } : {}),
   };
@@ -161,10 +160,10 @@ export async function getRepeatComplainantPersonDetail(
     isPotentialDuplicate: row.isPotentialDuplicate,
     duplicateOfId: row.duplicateOfId,
   }));
-  const people = buildRepeatComplainantPeople(directoryRecords, {
+  const directory = buildRepeatComplainantDirectory(directoryRecords, directoryRecords.length, undefined, {
     minComplaintsPerPerson: 1,
   });
-  const personRow: RepeatPersonRow | undefined = people[0];
+  const personRow: RepeatPersonRow | undefined = directory.people[0];
   if (!personRow) return null;
 
   const realComplaints = eligibleRows.filter((row) => !isTechnicalDuplicate(row));

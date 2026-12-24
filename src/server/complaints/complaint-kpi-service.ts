@@ -16,7 +16,7 @@ import { displayRegionName, normalizeRegionName } from "@/lib/reports/region-nor
 import { previousInclusivePeriod } from "@/lib/reports/period-range";
 import type { ComparisonMode } from "@/lib/reports/report-contract";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
   type ComplaintQuery,
 } from "./complaint-query-service";
@@ -289,13 +289,11 @@ export async function getComplaintKpis(
   options: ComplaintKpiOptions = {}
 ): Promise<ComplaintKpiResult> {
   const query = parseComplaintQuery(params);
-  const baseCurrentWhere = buildComplaintWhere(query, now);
-  const basePreviousWhere = options.includeComparison === false
-    ? null
-    : buildPreviousWhere(query, now, options.comparisonMode);
+  const [currentWhere, previousWhere] = await Promise.all([
+    resolveComplaintWhere(query, now),
+    options.includeComparison === false ? Promise.resolve(null) : buildPreviousWhere(query, now, options.comparisonMode),
+  ]);
   const facilityScope = options.facilityScope ?? "CURRENT";
-  const currentWhere = baseCurrentWhere;
-  const previousWhere = basePreviousWhere;
   const [loadedCurrent, loadedPrevious, registry] = await Promise.all([
     db.complaint.findMany({ where: currentWhere, select: kpiSelect }),
     previousWhere ? db.complaint.findMany({ where: previousWhere, select: kpiSelect }) : Promise.resolve(null),
@@ -321,16 +319,16 @@ export function getPreviousPeriodRange(
   return previousInclusivePeriod(from, to, mode);
 }
 
-function buildPreviousWhere(
+async function buildPreviousWhere(
   query: ComplaintQuery,
   now: Date,
   mode: ComparisonMode = "PREVIOUS_EQUIVALENT_PERIOD"
-): Prisma.ComplaintWhereInput | null {
+): Promise<Prisma.ComplaintWhereInput | null> {
   if (!query.from || !query.to) return null;
   const previousRange = getPreviousPeriodRange(query.from, query.to, mode);
   if (!previousRange) return null;
   const previousQuery = { ...query, from: previousRange.from, to: previousRange.to };
-  return buildComplaintWhere(previousQuery, now);
+  return resolveComplaintWhere(previousQuery, now);
 }
 
 function buildKpiResult(

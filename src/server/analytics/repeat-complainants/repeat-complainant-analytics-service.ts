@@ -2,13 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { normalizeArabic } from "@/server/imports/arabic-normalize";
 import {
-  buildComplaintWhere,
+  resolveComplaintWhere,
   parseComplaintQuery,
   type ComplaintQuery,
 } from "@/server/complaints/complaint-query-service";
 import {
   buildCurrentOperationalFacilityWhere,
-  combineComplaintWhere,
   isFacilityEventEligible,
   loadFacilityOperationalRegistry,
 } from "@/server/facilities/facility-operational-scope-service";
@@ -18,9 +17,8 @@ import { parsePositiveIntegerParam } from "./query-params";
 import {
   buildRepeatComplainantDirectory,
   buildRepeatComplainantConclusions,
-  buildRepeatComplainantExportDirectory,
-  buildRepeatComplainantPeople,
-  type FacilityScopedPersonRow,
+  buildFacilityScopedPeople,
+  resolveMinComplaintsPerPerson,
   enrichFacilitiesWithPatternSignals,
   isTechnicalDuplicate,
   type RepeatComplainantDirectory,
@@ -52,7 +50,7 @@ export function toClientPersonRow(person: RepeatPersonRow): RepeatPersonRowForCl
 /**
  * ONE lean `findMany` (no N+1) — mirrors the exact select/eligibility
  * pattern already established by `pattern-period-series-service.ts` and
- * `operational-analytics-service.ts` (`parseComplaintQuery` + `buildComplaintWhere`
+ * `operational-analytics-service.ts` (`parseComplaintQuery` + `resolveComplaintWhere`
  * + current operational facility scope), so this feature never invents a
  * parallel filtering convention.
  */
@@ -101,7 +99,7 @@ export async function fetchScopedRecords(
     buildCurrentOperationalFacilityWhere(),
     loadFacilityOperationalRegistry(),
   ]);
-  const where = combineComplaintWhere(buildComplaintWhere(query, now), facilityWhere);
+  const where = await resolveComplaintWhere(query, now, facilityWhere);
   const rows = await db.complaint.findMany({ where, select: repeatSelect });
 
   const records: RepeatDirectoryRecord[] = [];
@@ -163,7 +161,7 @@ export async function fetchOrgFacilityPresenceCounts(
     loadFacilityOperationalRegistry(),
   ]);
   const where: Prisma.ComplaintWhereInput = {
-    ...combineComplaintWhere(buildComplaintWhere(orgQuery, now), facilityWhere),
+    ...await resolveComplaintWhere(orgQuery, now, facilityWhere),
     complainantIdentifier: { in: [...identifiers] },
   };
   const rows = await db.complaint.findMany({ where, select: presenceSelect });
@@ -220,24 +218,19 @@ export function parseRepeatDirectoryOptions(params: URLSearchParams): RepeatComp
  */
 type EnrichedDirectoryResult = {
   directory: RepeatComplainantDirectory;
-  /** Already grouped with the directory for bulk PDF; empty for summary. */
-  peopleByFacility: Map<string, FacilityScopedPersonRow[]>;
+  /** The SAME single-fetch records the directory itself was built from — kept around so a caller (the bulk PDF export) can ALSO derive facility-scoped people from them via `buildFacilityScopedPeople`, without a second DB query (spec: no N+1). */
+  records: RepeatDirectoryRecord[];
+  options: RepeatComplainantDirectoryOptions;
 };
 
 async function buildEnrichedDirectory(
   params: URLSearchParams,
-  now: Date,
-  includeFacilityPeople = false
+  now: Date
 ): Promise<EnrichedDirectoryResult> {
   const query = parseComplaintQuery(params);
   const options = parseRepeatDirectoryOptions(params);
   const { records, totalComplaintsInScope } = await fetchScopedRecords(query, now);
-  const { directory, peopleByFacility } = includeFacilityPeople
-    ? buildRepeatComplainantExportDirectory(records, totalComplaintsInScope, options)
-    : {
-      directory: buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options),
-      peopleByFacility: new Map<string, FacilityScopedPersonRow[]>(),
-    };
+  const directory = buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options);
 
   // Integration with the existing pattern-analysis engine (spec §16) — reused
   // verbatim, never recomputed. Scoped by the same region filter as the request.
@@ -270,7 +263,7 @@ async function buildEnrichedDirectory(
   const topFacilities = parsePositiveIntegerParam(params.get("topFacilities"), { min: 1, max: 500 });
   if (topFacilities !== undefined) facilities = facilities.slice(0, topFacilities);
 
-  return { directory: { ...directory, facilities }, peopleByFacility };
+  return { directory: { ...directory, facilities }, records, options };
 }
 
 /**
@@ -326,14 +319,15 @@ function sortExportFacilitySections(
 /**
  * Only ever called from the bulk PDF export route. Builds every facility's
  * own people section from the SAME single `records` fetch the summary
- * directory itself is built from (`buildRepeatComplainantExportDirectory` — spec: no
+ * directory itself is built from (`buildFacilityScopedPeople` — spec: no
  * N+1, one query total regardless of how many facilities are in scope).
  */
 export async function getRepeatComplainantExportData(
   params: URLSearchParams,
   now: Date = new Date()
 ): Promise<RepeatComplainantExportData> {
-  const { directory, peopleByFacility } = await buildEnrichedDirectory(params, now, true);
+  const { directory, records, options } = await buildEnrichedDirectory(params, now);
+  const peopleByFacility = buildFacilityScopedPeople(records, resolveMinComplaintsPerPerson(options), options);
 
   const facilitySections: RepeatComplainantExportFacilitySection[] = [];
   for (const facilityRow of directory.facilities) {
@@ -381,10 +375,10 @@ export async function searchRepeatComplainants(
 
   const query = parseComplaintQuery(params);
   const options = parseRepeatDirectoryOptions(params);
-  const { records } = await fetchScopedRecords(query, now);
-  const people = buildRepeatComplainantPeople(records, options);
+  const { records, totalComplaintsInScope } = await fetchScopedRecords(query, now);
+  const directory = buildRepeatComplainantDirectory(records, totalComplaintsInScope, undefined, options);
 
-  const matches = people.filter((person) => {
+  const matches = directory.people.filter((person) => {
     if (person.complainantName && searchKey(person.complainantName).includes(needle)) return true;
     if (person.complainantIdentifierRaw.includes(trimmed)) return true;
     if (searchKey(person.region).includes(needle)) return true;

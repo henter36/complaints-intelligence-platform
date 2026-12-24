@@ -6,12 +6,14 @@ import {
   buildReportComplaintOrderBy,
   listComplaints,
   parseComplaintQuery,
+  resolveComplaintWhere,
 } from "./complaint-query-service";
 import { encodeComplainantToken } from "./complainant-token";
 
 const dbMocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   count: vi.fn(),
+  groupBy: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -19,6 +21,7 @@ vi.mock("@/lib/db", () => ({
     complaint: {
       findMany: dbMocks.findMany,
       count: dbMocks.count,
+      groupBy: dbMocks.groupBy,
     },
   },
 }));
@@ -31,8 +34,41 @@ describe("central complaint query service", () => {
   beforeEach(() => {
     dbMocks.findMany.mockReset();
     dbMocks.count.mockReset();
+    dbMocks.groupBy.mockReset();
     dbMocks.findMany.mockResolvedValue([]);
     dbMocks.count.mockResolvedValue(0);
+  });
+
+  it("does not add database lookups without categorical selections", async () => {
+    const parsed = parseComplaintQuery(query("region=الرياض&from=2026-07-01"));
+    expect(await resolveComplaintWhere(parsed)).toEqual(buildComplaintWhere(parsed));
+    expect(dbMocks.groupBy).not.toHaveBeenCalled();
+  });
+
+  it("looks up only selected dimensions, using scoped distinct values rather than complaint IDs", async () => {
+    dbMocks.groupBy.mockImplementation(({ by }: { by: string[] }) => Promise.resolve(by[0] === "sourceOrigin"
+      ? [{ sourceOrigin: " قناة " }, { sourceOrigin: "قناة" }, { sourceOrigin: "قناة أخرى" }]
+      : [{ wingCode: null }, { wingCode: "\u2003" }, { wingCode: "W1" }]));
+    const parsed = parseComplaintQuery(new URLSearchParams({
+      region: "الرياض", sourceOrigin: "قناة", wingCode: "__UNSPECIFIED__",
+    }));
+    const where = await resolveComplaintWhere(parsed);
+    expect(dbMocks.groupBy).toHaveBeenCalledTimes(2);
+    expect(dbMocks.groupBy).toHaveBeenCalledWith({
+      by: ["sourceOrigin"],
+      where: { AND: [{ region: "الرياض", isDeleted: false }, { sourceOrigin: { contains: "قناة" } }] },
+    });
+    expect(dbMocks.groupBy).toHaveBeenCalledWith({
+      by: ["wingCode"], where: { region: "الرياض", isDeleted: false },
+    });
+    expect(where).toEqual({ AND: [
+      { region: "الرياض", isDeleted: false },
+      { AND: [
+        { sourceOrigin: { in: [" قناة ", "قناة"] } },
+        { OR: [{ wingCode: null }, { wingCode: { in: ["\u2003"] } }] },
+      ] },
+    ] });
+    expect(dbMocks.findMany).not.toHaveBeenCalled();
   });
 
   it("intersects hasDueDate=false with an existing due date range", () => {
