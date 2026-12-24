@@ -591,7 +591,7 @@ export function buildFacilitiesNeedingFollowUp(
     const repeatFinding = facilityFindings.find((f) => f.type === "REPEAT_COMPLAINANT");
     const massFindings = facilityFindings.filter((f) => f.type === "MASS_COMPLAINT");
     // The existing primary criterion is complaint volume; break ties consistently.
-    const massFinding = massFindings.sort((a, b) => b.currentValue - a.currentValue
+    const massFinding = massFindings.toSorted((a, b) => b.currentValue - a.currentValue
       || Number(b.supportingMetrics.distinctComplainants ?? 0) - Number(a.supportingMetrics.distinctComplainants ?? 0)
       || a.id.localeCompare(b.id))[0];
 
