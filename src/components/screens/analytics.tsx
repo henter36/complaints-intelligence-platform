@@ -51,6 +51,7 @@ import {
 } from "@/lib/analytics/analytics-api-contract";
 import { OperationalAnalyticsPanel } from "@/components/screens/operational-analytics-panel";
 import { RepeatComplainantsPanel } from "@/components/screens/repeat-complainants-panel";
+import { ChangeDriversPanel } from "@/components/screens/change-drivers-panel";
 import { EarlyWarningPanel } from "@/components/screens/early-warning-panel";
 
 // ---------- Comparison helpers ----------
@@ -362,14 +363,17 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filtersError, setFiltersError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("analysisTab") === "early-warning" ? "early-warning" : "trends");
-  const isEarlyWarning = activeTab === "early-warning";
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("analysisTab");
+    return tab === "early-warning" || tab === "change-drivers" ? tab : "trends";
+  });
+  const independentScope = activeTab === "early-warning" || activeTab === "change-drivers";
   const filterRequestRef = useRef(0);
   const dataRequestRef = useRef(0);
 
   function changeTab(tab: string) {
     const params = new URLSearchParams(window.location.search);
-    if (tab === "early-warning") params.set("analysisTab", tab);
+    if (tab === "early-warning" || tab === "change-drivers") params.set("analysisTab", tab);
     else params.delete("analysisTab");
     window.history.replaceState(null, "", `/?${params}`);
     setActiveTab(tab);
@@ -379,7 +383,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   // must never mask the primary dashboard/analytics error — regions and
   // departments simply fall back to empty, safe arrays.
   useEffect(() => {
-    if (isEarlyWarning) return;
+    if (independentScope) return;
     const controller = new AbortController();
     const requestId = filterRequestRef.current + 1;
     filterRequestRef.current = requestId;
@@ -413,7 +417,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     return () => {
       controller.abort();
     };
-  }, [isEarlyWarning]);
+  }, [independentScope]);
 
   const buildQuery = useCallback(() => {
     const params = new URLSearchParams();
@@ -479,7 +483,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
   }, [buildQuery]);
 
   useEffect(() => {
-    if (isEarlyWarning) return;
+    if (independentScope) return;
     const controller = new AbortController();
     void Promise.resolve().then(() => {
       if (!controller.signal.aborted) {
@@ -489,7 +493,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
     return () => {
       controller.abort();
     };
-  }, [loadData, isEarlyWarning]);
+  }, [loadData, independentScope]);
 
   const applyPreset = (presetId: string) => {
     const preset = PERIOD_PRESETS.find(p => p.id === presetId);
@@ -522,7 +526,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
         title="التحليلات"
         description="تحليل متعدد الأبعاد للشكاوى مع كشف الأنماط والمقارنات الزمنية"
         icon={<BarChart3 className="h-6 w-6" />}
-        actions={!isEarlyWarning &&
+        actions={!independentScope &&
           <Button variant="outline" size="sm" onClick={() => void loadData()} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             تحديث
@@ -534,7 +538,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
       {/* Kept above the content rather than replacing it: if a previous
           successful load already populated dashboard/analytics, that data
           stays visible while this alert reports the latest failed refresh. */}
-      {!isEarlyWarning && loadError !== null && (
+      {!independentScope && loadError !== null && (
         <Card className="border-destructive/50 bg-destructive/5" role="alert">
           <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
             <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
@@ -555,14 +559,14 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
         </Card>
       )}
 
-      {!isEarlyWarning && filtersError !== null && (
+      {!independentScope && filtersError !== null && (
         <output className="block text-xs text-muted-foreground">
           {filtersError}
         </output>
       )}
 
       {/* ---------- General analytics scope (the warning tab owns its own scope) ---------- */}
-      {!isEarlyWarning && <>
+      {!independentScope && <>
       <Card className="border-border/60">
         <CardContent className="p-4">
           <div className="flex flex-col gap-4">
@@ -677,6 +681,7 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
           <TabsTrigger value="patterns" className="gap-1.5">
             <Activity className="h-4 w-4" /> كشف الأنماط
           </TabsTrigger>
+          <TabsTrigger value="change-drivers" className="gap-1.5"><GitCompare className="h-4 w-4" /> مساهمات التغير</TabsTrigger>
           <TabsTrigger value="early-warning" className="gap-1.5">
             <AlertTriangle className="h-4 w-4" /> الإنذار المبكر
           </TabsTrigger>
@@ -1527,6 +1532,10 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
               )}
             </>
           )}
+        </TabsContent>
+
+        <TabsContent value="change-drivers" className="mt-4 space-y-4">
+          <ChangeDriversPanel onNavigateToExplorer={onNavigateToExplorer} />
         </TabsContent>
 
         <TabsContent value="early-warning" className="mt-4 space-y-4">

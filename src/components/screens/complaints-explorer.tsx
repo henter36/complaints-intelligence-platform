@@ -179,6 +179,7 @@ export interface FilterState {
   isLate: boolean;
   isRepeated: boolean;
   excludeTechnicalDuplicates?: boolean;
+  unclassifiedOnly?: boolean;
   isValidated: boolean;
   aiAnalyzed: boolean;
 }
@@ -205,6 +206,7 @@ const DEFAULT_FILTERS: FilterState = {
   isLate: false,
   isRepeated: false,
   excludeTechnicalDuplicates: false,
+  unclassifiedOnly: false,
   isValidated: false,
   aiAnalyzed: false,
 };
@@ -338,6 +340,7 @@ function initialFilterState(): FilterState {
     isLate: params.get("isLate") === "true",
     isRepeated: params.get("isRepeated") === "true",
     excludeTechnicalDuplicates: params.get("excludeTechnicalDuplicates") === "true",
+    unclassifiedOnly: params.get("hasClassification") === "false",
     isValidated: params.get("isValidated") === "true",
     aiAnalyzed: params.get("aiAnalyzed") === "true",
   };
@@ -393,6 +396,7 @@ export function buildComplaintQuery(
     wingCode: filters.wingCode,
     dataFreshnessBucket: filters.dataFreshnessBucket,
   });
+  if (filters.unclassifiedOnly) params.set("hasClassification", "false");
   appendFlagParams(params, {
     isLate: filters.isLate,
     isRepeated: filters.isRepeated,
@@ -580,7 +584,7 @@ export function countActiveFilters(filters: FilterState): number {
     "wingCode",
     "dataFreshnessBucket",
   ];
-  const flagKeys: Array<keyof FilterState> = ["isLate", "isRepeated", "isValidated", "excludeTechnicalDuplicates"];
+  const flagKeys: Array<keyof FilterState> = ["isLate", "isRepeated", "isValidated", "excludeTechnicalDuplicates", "unclassifiedOnly"];
   return (
     textKeys.filter((key) => Boolean(filters[key])).length +
     flagKeys.filter((key) => filters[key] === true).length
@@ -895,6 +899,7 @@ export function ComplaintsExplorer() {
             </div>
           </div>
 
+          {appliedFilters.unclassifiedOnly && <p className="text-xs text-muted-foreground">النطاق الحالي: الشكاوى بلا تصنيف فقط. <button className="underline" onClick={() => { setFilters(f => ({ ...f, unclassifiedOnly: false })); setAppliedFilters(f => ({ ...f, unclassifiedOnly: false })); }}>إزالة المرشح</button></p>}
           {appliedFilters.excludeTechnicalDuplicates && <p className="text-xs text-muted-foreground">النطاق الحالي يستبعد السجلات الموسومة كتكرار تقني.</p>}
 
           {/* Advanced filters */}
@@ -983,6 +988,7 @@ export function ComplaintsExplorer() {
                       setFilters((f) => ({
                         ...f,
                         classificationId: v === "all" ? "" : v,
+                        unclassifiedOnly: false,
                       }))
                     }
                   >
