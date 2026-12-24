@@ -291,16 +291,29 @@ describe("isAnalyticsData", () => {
     expect(isAnalyticsData(payload)).toBe(false);
   });
 
-  it("rejects a crossTabs row whose cell value is neither a number nor a string", () => {
+  it.each(["classificationByRegion", "classificationByDepartment"])("accepts valid %s cells including unclassified complaints", (key) => {
     const payload = analyticsRecord();
-    asRecord(payload.crossTabs).classificationByRegion = [{ classification: "الخدمة", الرياض: { nested: true } }];
-    expect(isAnalyticsData(payload)).toBe(false);
+    asRecord(payload.crossTabs)[key] = [
+      { classificationId: "cls-1", classification: "الخدمة", group: "الرياض", count: 5 },
+      { classificationId: null, classification: "غير مصنف", group: "الرياض", count: 3 },
+    ];
+    expect(isAnalyticsData(payload)).toBe(true);
   });
 
-  it("accepts a well-formed crossTabs row with dynamic region/department columns", () => {
+  it.each([
+    { classificationId: 1, classification: "الخدمة", group: "الرياض", count: 5 },
+    { classification: "الخدمة", group: "الرياض", count: 5 },
+    { classificationId: null, classification: null, group: "الرياض", count: 5 },
+    { classificationId: null, classification: "الخدمة", group: null, count: 5 },
+    { classificationId: null, classification: "الخدمة", group: "الرياض", count: null },
+    { classificationId: null, classification: "الخدمة", group: "الرياض", count: -1 },
+    { classificationId: null, classification: "الخدمة", group: "الرياض", count: 1.5 },
+    { classification: "الخدمة", الرياض: { nested: true } },
+    { classification: "الخدمة", الرياض: 5 },
+  ])("rejects malformed or obsolete cross-tab rows: %j", (row) => {
     const payload = analyticsRecord();
-    asRecord(payload.crossTabs).classificationByRegion = [{ classification: "الخدمة", الرياض: 5 }];
-    expect(isAnalyticsData(payload)).toBe(true);
+    asRecord(payload.crossTabs).classificationByRegion = [row];
+    expect(isAnalyticsData(payload)).toBe(false);
   });
 
   it("rejects a channelEffectiveness item missing required fields", () => {

@@ -1,5 +1,6 @@
 import { ComplaintPriority, ComplaintStatus, type Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import type { ClassificationCrossTabRow } from "@/lib/analytics/analytics-api-contract";
 import { roundToTenth } from "@/lib/complaint-metrics";
 import {
   buildComplaintSlaMetrics,
@@ -221,13 +222,7 @@ export type ComplaintKpiResult = {
   previousDistributions: ComplaintDistributions | null;
 };
 
-export type CrossTabRow = {
-  classificationId?: string | null;
-  classification: string;
-  groupId?: string | null;
-  group: string;
-  count: number;
-};
+export type CrossTabRow = ClassificationCrossTabRow;
 
 type RawMetrics = {
   totalComplaints: number;
@@ -710,7 +705,7 @@ function startOfUtcDay(date: Date): Date {
 
 function buildCrossTabs(complaints: KpiComplaint[]): ComplaintKpiResult["crossTabs"] {
   return {
-    classificationByRegion: buildClassificationCrossTab(complaints, (complaint) => complaint.region ?? UNSPECIFIED_LABEL),
+    classificationByRegion: buildClassificationCrossTab(complaints, (complaint) => displayRegionName(normalizeRegionName(complaint.region))),
     classificationByDepartment: buildClassificationCrossTab(complaints, (complaint) => complaint.department ?? UNSPECIFIED_LABEL),
   };
 }

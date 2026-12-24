@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +9,7 @@ import {
 import type { AnalyticsData, DashboardData } from "@/lib/analytics/analytics-api-contract";
 import { makeAnalyticsData, makeDashboardData } from "@/lib/analytics/analytics-api-fixtures";
 import type { AnalyticalFinding } from "@/lib/analytics/analytical-finding";
+import { formatNumber } from "@/lib/ar-utils";
 import { MonitoringNavigationContext } from "@/components/shared/monitoring-navigation-context";
 
 // ---------------------------------------------------------------------------
@@ -435,6 +436,55 @@ describe("Analytics — API error response handling", () => {
     await waitFor(() => {
       expect(screen.getByText("استجابة التحليلات غير مكتملة.")).toBeInTheDocument();
     });
+  });
+});
+
+describe("Analytics — classification relationship tables", () => {
+  it("loads unclassified records and pivots real counts by classification identity in both tables", async () => {
+    const riyadh = "منطقة الرياض";
+    const makkah = "منطقة مكة المكرمة";
+    const label = "فئة / خدمة";
+    const cell = (classificationId: string | null, classification: string, group: string, count: number) =>
+      ({ classificationId, classification, group, count });
+    stubFetch({
+      analytics: () => jsonResponse(analyticsData({
+        totalCount: 10,
+        crossTabs: {
+          classifications: [label, label, "غير مصنف"],
+          regions: [riyadh, makkah],
+          departments: ["إدارة أ", "إدارة ب"],
+          classificationByRegion: [
+            cell("a", label, riyadh, 2), cell("a", label, makkah, 3),
+            cell("b", label, riyadh, 1), cell(null, "غير مصنف", makkah, 4),
+          ],
+          classificationByDepartment: [
+            cell("a", label, "إدارة ب", 5), cell("b", label, "إدارة أ", 1),
+            cell(null, "غير مصنف", "إدارة أ", 4),
+          ],
+        },
+      })),
+    });
+    render(<Analytics />);
+    await userEvent.click(screen.getByRole("tab", { name: "العلاقات" }));
+    const [region, department] = await screen.findAllByRole("table");
+    function cells(table: HTMLElement) {
+      return within(table).getAllByRole("row").slice(1).map((row) =>
+        within(row).getAllByRole("cell").map((td) => td.textContent)
+      );
+    }
+    expect(cells(region)).toEqual(expect.arrayContaining([
+      [label, formatNumber(2), formatNumber(3), formatNumber(5)],
+      [label, formatNumber(1), "—", formatNumber(1)],
+      ["غير مصنف", "—", formatNumber(4), formatNumber(4)],
+    ]));
+    expect(cells(region)).toHaveLength(3);
+    expect(cells(department)).toEqual(expect.arrayContaining([
+      [label, "—", formatNumber(5), formatNumber(5)],
+      [label, formatNumber(1), "—", formatNumber(1)],
+      ["غير مصنف", formatNumber(4), "—", formatNumber(4)],
+    ]));
+    expect(cells(department)).toHaveLength(3);
+    expect(screen.queryByText("استجابة التحليلات غير مكتملة.")).not.toBeInTheDocument();
   });
 });
 

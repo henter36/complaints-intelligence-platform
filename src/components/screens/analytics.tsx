@@ -47,6 +47,7 @@ import {
   isRecord,
   readJsonResponse,
   type AnalyticsData,
+  type ClassificationCrossTabRow,
   type DashboardData,
 } from "@/lib/analytics/analytics-api-contract";
 import { OperationalAnalyticsPanel } from "@/components/screens/operational-analytics-panel";
@@ -1191,10 +1192,9 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
                 </CardHeader>
                 <CardContent>
                   <Heatmap
-                    rows={analytics?.crossTabs.classifications || []}
                     cols={analytics?.crossTabs.regions || []}
                     data={analytics?.crossTabs.classificationByRegion || []}
-                    rowKey="classification"
+                    dimensionLabel="المنطقة"
                   />
                 </CardContent>
               </Card>
@@ -1209,10 +1209,9 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
                 </CardHeader>
                 <CardContent>
                   <Heatmap
-                    rows={analytics?.crossTabs.classifications || []}
                     cols={analytics?.crossTabs.departments || []}
                     data={analytics?.crossTabs.classificationByDepartment || []}
-                    rowKey="classification"
+                    dimensionLabel="الإدارة"
                   />
                 </CardContent>
               </Card>
@@ -1566,21 +1565,26 @@ export function Analytics({ onNavigateToExplorer }: AnalyticsProps = {}) {
 
 // ---------- Heatmap Component ----------
 function Heatmap({
-  rows, cols, data, rowKey,
-}: {
-  rows: string[];
+  cols, data, dimensionLabel,
+}: Readonly<{
   cols: string[];
-  data: Record<string, number | string>[];
-  rowKey: string;
-}) {
-  // Find max value for color scaling
+  data: ClassificationCrossTabRow[];
+  dimensionLabel: string;
+}>) {
+  // Pivot the API's sparse cells by identity, not the display label.
+  // Null is the separate unclassified bucket; distinct IDs may share a title.
+  const byClassification = new Map<string | null, { label: string; cells: Map<string, number> }>();
   let max = 0;
-  for (const row of data) {
-    for (const col of cols) {
-      const v = Number(row[col] || 0);
-      if (v > max) max = v;
-    }
+  for (const cell of data) {
+    const row = byClassification.get(cell.classificationId) ?? { label: cell.classification, cells: new Map<string, number>() };
+    const value = (row.cells.get(cell.group) ?? 0) + cell.count;
+    row.cells.set(cell.group, value);
+    byClassification.set(cell.classificationId, row);
+    max = Math.max(max, value);
   }
+  const rows = [...byClassification.entries()].sort(([leftId, left], [rightId, right]) =>
+    left.label.localeCompare(right.label, "ar") || (leftId ?? "").localeCompare(rightId ?? "")
+  );
 
   function cellColor(value: number): { background: string; color: string } {
     if (value === 0 || max === 0) return { background: "transparent", color: "var(--muted-foreground)" };
@@ -1603,7 +1607,7 @@ function Heatmap({
         <thead>
           <tr>
             <th className="sticky right-0 bg-card p-2 text-right font-medium text-muted-foreground min-w-[140px]">
-              التصنيف \ المنطقة
+              التصنيف × {dimensionLabel}
             </th>
             {cols.map((col, i) => (
               <th key={i} className="p-2 font-medium text-muted-foreground text-center min-w-[80px] whitespace-nowrap">
@@ -1614,23 +1618,22 @@ function Heatmap({
           </tr>
         </thead>
         <tbody>
-          {data.map((row, i) => {
-            let rowTotal = 0;
-            for (const col of cols) rowTotal += Number(row[col] || 0);
+          {rows.map(([id, row]) => {
+            const rowTotal = cols.reduce((sum, col) => sum + (row.cells.get(col) ?? 0), 0);
             return (
-              <tr key={i} className="hover:bg-muted/30">
+              <tr key={id === null ? "unclassified" : `classification:${id}`} className="hover:bg-muted/30">
                 <td className="sticky right-0 bg-card p-2 text-right font-medium whitespace-nowrap border-r-2 border-border">
-                  {String(row[rowKey])}
+                  {row.label}
                 </td>
                 {cols.map((col, j) => {
-                  const value = Number(row[col] || 0);
+                  const value = row.cells.get(col) ?? 0;
                   const { background, color } = cellColor(value);
                   return (
                     <td
                       key={j}
                       className="p-2 text-center tabular-nums rounded transition-all hover:scale-105 hover:ring-2 hover:ring-emerald-400 cursor-default"
                       style={{ background, color }}
-                      title={`${String(row[rowKey])} × ${col}: ${formatNumber(value)}`}
+                      title={`${row.label} × ${col}: ${formatNumber(value)}`}
                     >
                       {value > 0 ? formatNumber(value) : <span className="text-muted-foreground/30">—</span>}
                     </td>
