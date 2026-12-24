@@ -13,7 +13,8 @@ security gate thresholds. No automatic forced audit fix or ExcelJS downgrade.
 - ExcelJS 4.4 remains installed. Its unzipper dependency is replaced with
   0.12.5. Archiver returns to the 5.x API that ExcelJS declares (5.3.2);
   its previous 8.x override broke the streaming writer. Both buffered and
-  streaming Excel tests must pass.
+  streaming Excel tests must pass. ExcelJS stays external in Next.js so
+  unzipper’s unused optional S3 adapter is not eagerly bundled.
 - Targeted overrides update brace-expansion, source-map-js, semver, ws,
   cross-spawn, js-yaml and parse5.
 - Test tooling moves to Vitest 4, coverage 4, compatible Vite 7 and jsdom 27
